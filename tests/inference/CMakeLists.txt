@@ -17,6 +17,8 @@ if(ENABLE_TESTS AND BUILD_TESTING AND TARGET benchmark_model)
     "${PROJECT_SOURCE_DIR}/tests/matlab/testSamples/tracedSampleModel.onnx")
   set(_benchmark_centroid_config
     "${CMAKE_CURRENT_SOURCE_DIR}/model_configs/centroiding_fixture.ptafmodel")
+  set(_benchmark_matcher_config
+    "${CMAKE_CURRENT_SOURCE_DIR}/model_configs/mixed_dtype_matcher.ptafmodel")
 
   add_test(NAME ${LIB_NAMESPACE}_benchmark_model_cli_help
     COMMAND $<TARGET_FILE:benchmark_model> --help)
@@ -57,7 +59,46 @@ if(ENABLE_TESTS AND BUILD_TESTING AND TARGET benchmark_model)
     set_tests_properties(${LIB_NAMESPACE}_benchmark_model_raw_onnx_smoke PROPERTIES
       ENVIRONMENT "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
       PASS_REGULAR_EXPRESSION "task=centroiding")
+
+    # The typed tuple entry feeds zero inputs of each model dtype to a mixed-dtype matcher.
+    add_test(NAME ${LIB_NAMESPACE}_benchmark_model_tensors_entry_mixed_dtype
+      COMMAND $<TARGET_FILE:benchmark_model>
+              "${_benchmark_matcher_config}"
+              --entry tensors
+              --iterations 2
+              --warmup 0)
+
+    set_tests_properties(${LIB_NAMESPACE}_benchmark_model_tensors_entry_mixed_dtype PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+      PASS_REGULAR_EXPRESSION "median_ms=")
+
+    add_test(NAME ${LIB_NAMESPACE}_benchmark_model_single_float_input_entry
+      COMMAND $<TARGET_FILE:benchmark_model>
+              "${_benchmark_fixture_model}"
+              --task centroiding
+              --targets cpu
+              --no-fallback
+              --input-shape 1,11
+              --entry single_float_input
+              --iterations 1
+              --warmup 0)
+
+    set_tests_properties(${LIB_NAMESPACE}_benchmark_model_single_float_input_entry PROPERTIES
+      ENVIRONMENT "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+      PASS_REGULAR_EXPRESSION "entry=single_float_input")
   endif()
+
+  # Thread counts are rejected for a TensorRT artifact before loading, in every backend build.
+  add_test(NAME ${LIB_NAMESPACE}_benchmark_model_rejects_ort_threads_for_tensorrt
+    COMMAND $<TARGET_FILE:benchmark_model>
+            "${CMAKE_CURRENT_BINARY_DIR}/missing_model.engine"
+            --intra-op-threads 2
+            --iterations 1
+            --warmup 0)
+
+  set_tests_properties(${LIB_NAMESPACE}_benchmark_model_rejects_ort_threads_for_tensorrt PROPERTIES
+    ENVIRONMENT "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+    PASS_REGULAR_EXPRESSION "apply to the onnxruntime backend only")
 
   add_test(NAME ${LIB_NAMESPACE}_benchmark_model_rejects_unknown_target
     COMMAND $<TARGET_FILE:benchmark_model>
