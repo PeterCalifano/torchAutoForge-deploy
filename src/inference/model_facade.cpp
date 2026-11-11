@@ -457,6 +457,22 @@ namespace ptafdeploy::inference
         return loaded_model_->manager.GetOutputInfo(index);
     }
 
+    std::vector<STensorBuffer> CModelFacade::Infer(const std::vector<STensorView>& inputs) const
+    {
+        EnsureModelLoaded(loaded_model_->contract);
+        GetLogger().trace("Running task=", loaded_model_->contract.role, " with ", inputs.size(),
+                          " input tensor view(s).");
+        return loaded_model_->manager.Infer(inputs);
+    }
+
+    CTensorTuple CModelFacade::InferTensors(const CTensorTuple& inputs) const
+    {
+        EnsureModelLoaded(loaded_model_->contract);
+        GetLogger().trace("Running task=", loaded_model_->contract.role, " with ", inputs.size(),
+                          " tuple tensor(s).");
+        return loaded_model_->manager.InferTensors(inputs);
+    }
+
     std::vector<SFloatTensor>
     CModelFacade::InferFloatTensors(const std::vector<SFloatTensor>& inputs) const
     {

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <inference/inference_config_parsing.h>
 #include <inference/model_facade.h>
+#include <memory>
 #include <vector>
 
 namespace
@@ -86,6 +87,54 @@ TEST_CASE("CModelFacade_runs_float_inference_for_role_models", "[inference][mode
 }
 #endif // PTAFDEPLOY_ENABLE_ORT
 
+#if defined(PTAFDEPLOY_ENABLE_ORT)
+TEST_CASE("CModelFacade_runs_tensor_tuple_inference", "[inference][model_facade][tuple]")
+{
+    infer::SRuntimeConfig runtime;
+    runtime.UseCpuOnly();
+    infer::CModelFacade model;
+    model.LoadModelWithRoleAndRuntimeConfig(GetOrtFixturePath().string(),
+                                            infer::EModelRole::centroiding, runtime);
+    infer::CInferenceManager manager;
+    manager.LoadModelWithRuntimeConfig(GetOrtFixturePath().string(), runtime);
+
+    const infer::SFloatTensor input{"input", {1, 11}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}};
+    infer::CTensorTuple inputs;
+    inputs.append(input);
+
+    SECTION("Facade and manager return the reference output as a float32 tuple")
+    {
+        for (const infer::CTensorTuple& outputs :
+             {model.InferTensors(inputs), manager.InferTensors(inputs)})
+        {
+            REQUIRE(outputs.size() == 1U);
+            const std::shared_ptr<infer::STensorBuffer> output = outputs.get(0);
+            REQUIRE(output->descriptor.dtype == infer::ETensorElementType::float32);
+            REQUIRE(output->descriptor.shape == std::vector<int64_t>{1, 2});
+            RequireReferenceOutput(infer::MakeFloatTensor(*output).values);
+        }
+    }
+
+    SECTION("The facade runs host tensor views")
+    {
+        const std::vector<infer::STensorBuffer> outputs =
+            model.Infer({infer::MakeTensorView(input)});
+        REQUIRE(outputs.size() == 1U);
+        RequireReferenceOutput(infer::MakeFloatTensor(outputs.front()).values);
+    }
+
+    SECTION("A tuple input with the wrong dtype is rejected by name")
+    {
+        const std::vector<int64_t> values(11, 1);
+        infer::CTensorTuple wrong_dtype;
+        wrong_dtype.append(std::make_shared<infer::STensorBuffer>(
+            infer::MakeTensorBuffer<int64_t>("input", {1, 11}, values)));
+        REQUIRE_THROWS_WITH(model.InferTensors(wrong_dtype),
+                            ContainsSubstring("Input dtype mismatch for tensor: input"));
+    }
+}
+#endif // PTAFDEPLOY_ENABLE_ORT
+
 TEST_CASE("CModelFacade_validates_roles_and_loaded_state", "[inference][model_facade]")
 {
     SECTION("Recognized roles include executable and reserved contract names")
@@ -120,6 +169,9 @@ TEST_CASE("CModelFacade_validates_roles_and_loaded_state", "[inference][model_fa
         REQUIRE_THROWS_WITH(model.GetContract(), ContainsSubstring("No model has been loaded"));
         REQUIRE_THROWS_WITH(model.InferSingleFloatInput({}, {0}),
                             ContainsSubstring("No model has been loaded"));
+        REQUIRE_THROWS_WITH(model.InferTensors(infer::CTensorTuple{}),
+                            ContainsSubstring("No model has been loaded"));
+        REQUIRE_THROWS_WITH(model.Infer({}), ContainsSubstring("No model has been loaded"));
     }
 }
 

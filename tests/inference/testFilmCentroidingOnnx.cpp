@@ -4,8 +4,8 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <inference/inference_build_info.h>
 #include <inference/model_facade.h>
-#include <inference/onnx_runtime/onnxruntime_inference_tools.hpp>
 #include <inference/task_adapters.h>
 
 #include <algorithm>
@@ -15,7 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <stdexcept>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -26,9 +26,9 @@ namespace
 
     constexpr int64_t kImageHeight = 1536;
     constexpr int64_t kImageWidth = 2048;
-    constexpr float kReferenceSizeMinM = 1.0e2F;
-    constexpr float kReferenceSizeMaxM = 1.0e7F;
-    constexpr float kReferenceSizeGamma = 0.85F;
+    constexpr double kReferenceSizeMinM = 1.0e2;
+    constexpr double kReferenceSizeMaxM = 1.0e7;
+    constexpr double kReferenceSizeGamma = 0.85;
 
     struct SSyntheticCentroidingSample
     {
@@ -44,16 +44,6 @@ namespace
         }
 
         return {};
-    }
-
-    [[nodiscard]] float NormalizeReferenceSize(const float reference_size_m)
-    {
-        const float clipped_reference =
-            std::clamp(reference_size_m, kReferenceSizeMinM, kReferenceSizeMaxM);
-        const float log_min = std::log(kReferenceSizeMinM);
-        const float log_max = std::log(kReferenceSizeMaxM);
-        const float normalized = (std::log(clipped_reference) - log_min) / (log_max - log_min);
-        return std::pow(std::clamp(normalized, 0.0F, 1.0F), kReferenceSizeGamma);
     }
 
     [[nodiscard]] SSyntheticCentroidingSample MakeLambertianCentroidingSample()
@@ -94,10 +84,10 @@ namespace
         SSyntheticCentroidingSample sample;
         sample.image = infer::SFloatTensor{
             "image", {1, 1, kImageHeight, kImageWidth}, std::move(image_values)};
+        const float normalized_size = static_cast<float>(infer::NormalizeLogFixedBounds(
+            reference_size_m, kReferenceSizeMinM, kReferenceSizeMaxM, kReferenceSizeGamma));
         sample.prior_vector = infer::SFloatTensor{
-            "prior_vector",
-            {1, 3},
-            {phase_angle_rad, sun_direction_angle_rad, NormalizeReferenceSize(reference_size_m)}};
+            "prior_vector", {1, 3}, {phase_angle_rad, sun_direction_angle_rad, normalized_size}};
         return sample;
     }
 
@@ -119,22 +109,16 @@ namespace
                  << "\"preprocessing\":\"external_lambertian_grayscale_nchw_with_film_prior\","
                  << "\"postprocessing\":\"normalized_centroid_xy_and_cob\","
                  << "\"artifact\":\"onnx\",\"execution_target_priority\":["
-                 << std::quoted(target_name) << "],\"allow_fallback\":false}\n";
+                 << std::quoted(target_name);
+        // ORT places shape/control nodes on CPU even when CUDA executes the learned layers.
+        // Require CUDA registration while explicitly permitting these CPU graph nodes.
+        if (execution_target == infer::EExecutionTarget::cuda)
+        {
+            manifest << ",\"cpu\"";
+        }
+        manifest << "],\"allow_fallback\":false}\n";
         manifest.close();
         return manifest_path;
-    }
-
-    [[nodiscard]] const infer::SFloatTensor* FindTensorByName(
-        const std::vector<infer::SFloatTensor>& tensors, const std::string& name)
-    {
-        const auto it =
-            std::find_if(tensors.begin(), tensors.end(),
-                         [&](const infer::SFloatTensor& tensor) { return tensor.name == name; });
-        if (it == tensors.end())
-        {
-            throw std::runtime_error("Missing output tensor: " + name);
-        }
-        return &(*it);
     }
 
     void RunFilmCentroidingCase(const infer::EExecutionTarget execution_target,
@@ -172,25 +156,29 @@ namespace
         REQUIRE(model.GetBackendDetail().find(required_backend_fragment) != std::string::npos);
 
         const SSyntheticCentroidingSample sample = MakeLambertianCentroidingSample();
-        const std::vector<infer::SFloatTensor> outputs =
-            model.InferFloatTensors({sample.image, sample.prior_vector});
+        // Append the prior first: named inputs are routed by name, not by position.
+        infer::CTensorTuple inputs;
+        inputs.append(sample.prior_vector);
+        inputs.append(sample.image);
+        const infer::CTensorTuple outputs = model.InferTensors(inputs);
 
-        const infer::SFloatTensor* prediction = FindTensorByName(outputs, "prediction");
-        const infer::SFloatTensor* centre_of_brightness =
-            FindTensorByName(outputs, "centre_of_brightness");
+        const infer::SFloatTensor prediction =
+            infer::MakeFloatTensor(*outputs.getByName("prediction"));
+        const infer::SFloatTensor centre_of_brightness =
+            infer::MakeFloatTensor(*outputs.getByName("centre_of_brightness"));
 
-        REQUIRE(prediction->shape == std::vector<int64_t>{1, 2});
-        REQUIRE(centre_of_brightness->shape == std::vector<int64_t>{1, 2});
-        REQUIRE(prediction->values.size() == 2);
-        REQUIRE(centre_of_brightness->values.size() == 2);
-        REQUIRE(std::isfinite(prediction->values[0]));
-        REQUIRE(std::isfinite(prediction->values[1]));
+        REQUIRE(prediction.shape == std::vector<int64_t>{1, 2});
+        REQUIRE(centre_of_brightness.shape == std::vector<int64_t>{1, 2});
+        REQUIRE(prediction.values.size() == 2);
+        REQUIRE(centre_of_brightness.values.size() == 2);
+        REQUIRE(std::isfinite(prediction.values[0]));
+        REQUIRE(std::isfinite(prediction.values[1]));
 
         infer::SFeatureRowSchema feature_schema;
         feature_schema.x_index = 0U;
         feature_schema.y_index = 1U;
         const std::vector<infer::SFeature2D> cob_features =
-            infer::DecodeFeatureRows(*centre_of_brightness, feature_schema);
+            infer::DecodeFeatureRows(centre_of_brightness, feature_schema);
         REQUIRE(cob_features.size() == 1U);
 
         // Synthetic illumination exercises the input contract, not learned accuracy.
@@ -208,8 +196,9 @@ TEST_CASE("film_centroiding_onnx_runs_on_cpu_with_coherent_synthetic_inputs",
 TEST_CASE("film_centroiding_onnx_runs_on_cuda_when_available",
           "[inference][centroiding][film][ort][cuda][optional]")
 {
-    if (!infer::onnxruntime::CInferenceManager_ORT::IsExecutionTargetAvailable(
-            infer::EExecutionTarget::cuda))
+    if (!infer::IsOrtExecutionTargetAvailable(infer::EExecutionTarget::cuda))
+    {
         SKIP("CUDA execution provider is not available in this ONNX Runtime installation");
-    RunFilmCentroidingCase(infer::EExecutionTarget::cuda, "applied_ort_providers=cuda");
+    }
+    RunFilmCentroidingCase(infer::EExecutionTarget::cuda, "applied_ort_providers=cuda,cpu");
 }

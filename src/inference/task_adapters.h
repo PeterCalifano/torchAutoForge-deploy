@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -20,6 +21,18 @@
 
 namespace ptafdeploy::inference
 {
+    /**
+     * @brief Clamp a positive value to fixed bounds and gamma-normalize its logarithm.
+     * @param value Finite positive source value.
+     * @param min_value Finite positive lower bound mapped to zero.
+     * @param max_value Finite upper bound greater than min_value, mapped to one.
+     * @param gamma Finite positive exponent applied after logarithmic normalization.
+     * @return Normalized value in [0, 1], clamped outside the supplied bounds.
+     * @throws std::invalid_argument If an argument is non-finite or violates the bounds.
+     */
+    [[nodiscard]] double NormalizeLogFixedBounds(double value, double min_value, double max_value,
+                                                 double gamma);
+
     /** @brief Attribute-axis and column mapping for generic 2D feature rows. */
     struct SFeatureRowSchema
     {
@@ -80,6 +93,77 @@ namespace ptafdeploy::inference
                                                                size_t channels, float scale,
                                                                bool swap_rb);
 
+    // Non-template pieces of the HWC to NCHW conversion; not part of the public API.
+    namespace detail
+    {
+        /**
+         * @brief Validate an HWC image layout and return its value count.
+         * @param height Image height.
+         * @param width Image width.
+         * @param channels Channel count.
+         * @param swap_rb Whether channels zero and two will be swapped.
+         * @return Number of values, `height * width * channels`.
+         * @throws std::invalid_argument If dimensions or channel policy is invalid.
+         * @throws std::overflow_error If the image cardinality overflows `size_t`.
+         */
+        [[nodiscard]] size_t CheckHwcImageLayout(size_t height, size_t width, size_t channels,
+                                                 bool swap_rb);
+
+        /**
+         * @brief Write HWC samples from a non-owning accessor into caller-owned NCHW storage.
+         * @tparam TValueAt Callable accepting a flat HWC index and returning a float-like value.
+         * @param height Image height.
+         * @param width Image width.
+         * @param channels Channel count.
+         * @param scale Multiplicative value scale.
+         * @param swap_rb Swap channels zero and two when true.
+         * @param value_at Source accessor invoked once per output value.
+         * @param nchw_values Destination holding exactly `height * width * channels` values.
+         * @throws std::invalid_argument If dimensions, channel policy, or destination size is
+         *         invalid.
+         * @throws std::overflow_error If the image cardinality overflows `size_t`.
+         */
+        template <typename TValueAt>
+            requires std::invocable<TValueAt, size_t> &&
+                     std::convertible_to<std::invoke_result_t<TValueAt, size_t>, float>
+        void WriteNchwFloatValuesFromHwcAccessor(const size_t height, const size_t width,
+                                                 const size_t channels, const float scale,
+                                                 const bool swap_rb, TValueAt&& value_at,
+                                                 const std::span<float> nchw_values)
+        {
+            const size_t value_count = CheckHwcImageLayout(height, width, channels, swap_rb);
+            if (nchw_values.size() != value_count)
+            {
+                throw std::invalid_argument(
+                    "NCHW destination size does not match height*width*channels.");
+            }
+
+            for (size_t channel = 0U; channel < channels; ++channel)
+            {
+                size_t source_channel = channel;
+                if (swap_rb && channel == 0U)
+                {
+                    source_channel = 2U;
+                }
+                else if (swap_rb && channel == 2U)
+                {
+                    source_channel = 0U;
+                }
+
+                for (size_t y = 0U; y < height; ++y)
+                {
+                    for (size_t x = 0U; x < width; ++x)
+                    {
+                        const size_t hwc_index = ((y * width + x) * channels) + source_channel;
+                        const size_t nchw_index = ((channel * height + y) * width) + x;
+                        nchw_values[nchw_index] =
+                            static_cast<float>(std::invoke(value_at, hwc_index)) * scale;
+                    }
+                }
+            }
+        }
+    } // namespace detail
+
     /**
      * @brief Convert HWC samples from a non-owning accessor into NCHW storage.
      * @tparam TValueAt Callable accepting a flat HWC index and returning a float-like value.
@@ -102,50 +186,34 @@ namespace ptafdeploy::inference
                                        const size_t width, const size_t channels, const float scale,
                                        const bool swap_rb, TValueAt&& value_at)
     {
-        if (height == 0U || width == 0U || channels == 0U)
-        {
-            throw std::invalid_argument("Image dimensions must be positive.");
-        }
-        if (swap_rb && channels < 3U)
-        {
-            throw std::invalid_argument("RGB/BGR channel swap requires at least three channels.");
-        }
-
-        const size_t pixel_count =
-            CheckedMultiply(height, width, "Image pixel count overflows size_t.");
-        const size_t value_count =
-            CheckedMultiply(pixel_count, channels, "Image value count overflows size_t.");
-
-        std::vector<float> nchw_values(value_count);
-        for (size_t channel = 0U; channel < channels; ++channel)
-        {
-            size_t source_channel = channel;
-            if (swap_rb && channel == 0U)
-            {
-                source_channel = 2U;
-            }
-            else if (swap_rb && channel == 2U)
-            {
-                source_channel = 0U;
-            }
-
-            for (size_t y = 0U; y < height; ++y)
-            {
-                for (size_t x = 0U; x < width; ++x)
-                {
-                    const size_t hwc_index = ((y * width + x) * channels) + source_channel;
-                    const size_t nchw_index = ((channel * height + y) * width) + x;
-                    nchw_values[nchw_index] =
-                        static_cast<float>(std::invoke(value_at, hwc_index)) * scale;
-                }
-            }
-        }
+        std::vector<float> nchw_values(
+            detail::CheckHwcImageLayout(height, width, channels, swap_rb));
+        detail::WriteNchwFloatValuesFromHwcAccessor(height, width, channels, scale, swap_rb,
+                                                    std::forward<TValueAt>(value_at), nchw_values);
 
         return SFloatTensor{tensor_name,
                             {1, static_cast<int64_t>(channels), static_cast<int64_t>(height),
                              static_cast<int64_t>(width)},
                             std::move(nchw_values)};
     }
+
+    /**
+     * @brief Convert an HWC image tensor into an owned float32 NCHW tensor.
+     *
+     * Writes straight into the result storage, so a large image is converted without an
+     * intermediate float copy.
+     * @param tensor_name Name assigned to the returned tensor.
+     * @param hwc_tensor Image shaped `[H,W,C]`, or `[H,W]` for one channel; dtype uint8 or float32.
+     * @param scale Multiplicative value scale, finite and representable as float32.
+     * @param swap_rb Swap channels zero and two when true.
+     * @return Owned float32 tensor shaped `[1,C,H,W]`.
+     * @throws std::invalid_argument If the rank, dtype, dimensions, channel policy or scale is
+     *         invalid, or if scaled uint8 samples would not fit float32.
+     * @throws std::overflow_error If the image cardinality overflows `size_t`.
+     */
+    [[nodiscard]] STensorBuffer MakeNchwFloat32TensorFromHwcTensor(const std::string& tensor_name,
+                                                                   const STensorBuffer& hwc_tensor,
+                                                                   double scale, bool swap_rb);
 
     /**
      * @brief Decode unit-agnostic feature points from a dense float tensor.

@@ -6,7 +6,6 @@
 #include "inference_manager.h"
 #include <inference/inference_config_parsing.h>
 
-#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <type_traits>
@@ -100,41 +99,27 @@ namespace ptafdeploy::inference
             return infos;
         }
 
-        [[nodiscard]] STensorView MakeFloatTensorView(const SFloatTensor& input)
+        [[nodiscard]] std::vector<SFloatTensor>
+        MakeFloatOutputs(const std::vector<STensorBuffer>& output_buffers)
         {
-            STensorView view;
-            view.descriptor.name = input.name;
-            view.descriptor.dtype = ETensorElementType::float32;
-            view.descriptor.shape = input.shape;
-            view.descriptor.location = EMemoryLocation::host;
-            view.data = input.values.empty() ? nullptr : input.values.data();
-            view.bytes = input.values.size() * sizeof(float);
-            return view;
-        }
-
-        [[nodiscard]] SFloatTensor MakeFloatTensor(const STensorBuffer& buffer)
-        {
-            if (buffer.descriptor.dtype != ETensorElementType::float32)
+            std::vector<SFloatTensor> outputs;
+            outputs.reserve(output_buffers.size());
+            for (const STensorBuffer& buffer : output_buffers)
             {
-                throw std::runtime_error(
-                    "Wrapper float inference only supports float32 tensor outputs.");
-            }
-            if ((buffer.storage.size() % sizeof(float)) != 0U)
-            {
-                throw std::runtime_error(
-                    "Float tensor output byte count is not divisible by sizeof(float).");
+                const STensorDescriptor& descriptor = buffer.descriptor;
+                // runtime_error, not invalid_argument: the inputs are valid, but the model has an
+                // output these helpers cannot return.
+                if (descriptor.dtype != ETensorElementType::float32)
+                {
+                    throw std::runtime_error("Output '" + descriptor.name + "' is " +
+                                             ToString(descriptor.dtype) +
+                                             "; the float helpers return float32 only. Use "
+                                             "InferTensors for mixed-dtype models.");
+                }
+                outputs.push_back(MakeFloatTensor(buffer));
             }
 
-            SFloatTensor output;
-            output.name = buffer.descriptor.name;
-            output.shape = buffer.descriptor.shape;
-            output.values.resize(buffer.storage.size() / sizeof(float));
-            if (!output.values.empty())
-            {
-                std::memcpy(output.values.data(), buffer.storage.data(), buffer.storage.size());
-            }
-
-            return output;
+            return outputs;
         }
     } // namespace
 
@@ -309,6 +294,18 @@ namespace ptafdeploy::inference
             *backend_);
     }
 
+    CTensorTuple CInferenceManager::InferTensors(const CTensorTuple& inputs) const
+    {
+        std::vector<STensorView> input_views;
+        input_views.reserve(inputs.size());
+        for (size_t index = 0U; index < inputs.size(); ++index)
+        {
+            input_views.push_back(inputs.get(index)->AsView());
+        }
+
+        return CTensorTuple(Infer(input_views));
+    }
+
     std::vector<SFloatTensor>
     CInferenceManager::InferFloatTensors(const std::vector<SFloatTensor>& inputs) const
     {
@@ -316,18 +313,10 @@ namespace ptafdeploy::inference
         input_views.reserve(inputs.size());
         for (const SFloatTensor& input : inputs)
         {
-            input_views.push_back(MakeFloatTensorView(input));
+            input_views.push_back(MakeTensorView(input));
         }
 
-        const std::vector<STensorBuffer> output_buffers = Infer(input_views);
-        std::vector<SFloatTensor> outputs;
-        outputs.reserve(output_buffers.size());
-        for (const STensorBuffer& buffer : output_buffers)
-        {
-            outputs.push_back(MakeFloatTensor(buffer));
-        }
-
-        return outputs;
+        return MakeFloatOutputs(Infer(input_views));
     }
 
     SFloatTensor CInferenceManager::InferSingleFloatTensor(const SFloatTensor& input) const

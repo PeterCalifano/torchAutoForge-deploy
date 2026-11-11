@@ -11,7 +11,7 @@ namespace inference
 #include <inference/inference_common.h>
 #include <inference/inference_config_parsing.h>
 #include <inference/inference_manager.h>
-#include <inference/inference_matlab_adapters.h>
+#include <inference/inference_wrapper_adapters.h>
 #include <inference/model_facade.h>
 #include <inference/task_adapters.h>
 #include <inference/task_value_types.h>
@@ -88,6 +88,25 @@ class SFloatTensor
     string name;
     std::vector<int64_t> shape;
     std::vector<float> values;
+};
+
+// Built by the typed makers and read by the typed getters; storage is not exposed.
+class STensorBuffer
+{
+};
+
+// Shares its tensors: append, get and getByName never copy tensor storage.
+class CTensorTuple
+{
+    CTensorTuple();
+
+    size_t size() const;
+    void append(ptafdeploy::inference::STensorBuffer* tensor);
+    void append(const ptafdeploy::inference::SFloatTensor& float_tensor);
+    ptafdeploy::inference::STensorBuffer* get(size_t index) const;
+    bool contains(string name) const;
+    ptafdeploy::inference::STensorBuffer* getByName(string name) const;
+    std::vector<string> names() const;
 };
 
 class SRuntimeConfig
@@ -219,6 +238,8 @@ class CInferenceManager
                                              const std::vector<int64_t>& shape) const;
     std::vector<ptafdeploy::inference::SFloatTensor> InferFloatTensors(
         const std::vector<ptafdeploy::inference::SFloatTensor>& inputs) const;
+    ptafdeploy::inference::CTensorTuple InferTensors(
+        const ptafdeploy::inference::CTensorTuple& inputs) const;
 };
 
 class SModelRoleConfig
@@ -292,9 +313,18 @@ class CModelFacade
                                              const std::vector<int64_t>& shape) const;
     std::vector<ptafdeploy::inference::SFloatTensor> InferFloatTensors(
         const std::vector<ptafdeploy::inference::SFloatTensor>& inputs) const;
+    ptafdeploy::inference::CTensorTuple InferTensors(
+        const ptafdeploy::inference::CTensorTuple& inputs) const;
 
     static std::vector<string> GetRecognizedRoles();
 };
+
+double NormalizeLogFixedBounds(double value, double min_value, double max_value, double gamma);
+ptafdeploy::inference::STensorBuffer MakeNchwFloat32TensorFromHwcTensor(
+    string tensor_name,
+    const ptafdeploy::inference::STensorBuffer& hwc_tensor,
+    double scale,
+    bool swap_rb);
 
 ptafdeploy::inference::SFloatTensor MakeNchwFloatTensorFromHwcFloat(
     string tensor_name,
@@ -349,6 +379,38 @@ ptafdeploy::inference::Vector GetFloatTensorShapeVector(
     const ptafdeploy::inference::SFloatTensor& tensor);
 ptafdeploy::inference::Vector GetFloatTensorValuesVector(
     const ptafdeploy::inference::SFloatTensor& tensor);
+
+// Typed tensors: flat row-major values in, exact dtype out, never converted.
+ptafdeploy::inference::STensorBuffer MakeTensorFromFloat32Vector(
+    string tensor_name,
+    const Eigen::Matrix<float, Eigen::Dynamic, 1>& values,
+    const ptafdeploy::inference::Vector& shape);
+ptafdeploy::inference::STensorBuffer MakeTensorFromInt64Vector(
+    string tensor_name,
+    const Eigen::Matrix<int64_t, Eigen::Dynamic, 1>& values,
+    const ptafdeploy::inference::Vector& shape);
+ptafdeploy::inference::STensorBuffer MakeTensorFromInt32Vector(
+    string tensor_name,
+    const Eigen::Matrix<int32_t, Eigen::Dynamic, 1>& values,
+    const ptafdeploy::inference::Vector& shape);
+ptafdeploy::inference::STensorBuffer MakeTensorFromUint8Vector(
+    string tensor_name,
+    const Eigen::Matrix<uint8_t, Eigen::Dynamic, 1>& values,
+    const ptafdeploy::inference::Vector& shape);
+string GetTensorName(const ptafdeploy::inference::STensorBuffer& tensor);
+string GetTensorDtypeName(const ptafdeploy::inference::STensorBuffer& tensor);
+Eigen::Matrix<int64_t, Eigen::Dynamic, 1> GetTensorShapeInt64Vector(
+    const ptafdeploy::inference::STensorBuffer& tensor);
+Eigen::Matrix<float, Eigen::Dynamic, 1> GetTensorValuesFloat32Vector(
+    const ptafdeploy::inference::STensorBuffer& tensor);
+Eigen::Matrix<int64_t, Eigen::Dynamic, 1> GetTensorValuesInt64Vector(
+    const ptafdeploy::inference::STensorBuffer& tensor);
+Eigen::Matrix<int32_t, Eigen::Dynamic, 1> GetTensorValuesInt32Vector(
+    const ptafdeploy::inference::STensorBuffer& tensor);
+Eigen::Matrix<uint8_t, Eigen::Dynamic, 1> GetTensorValuesUint8Vector(
+    const ptafdeploy::inference::STensorBuffer& tensor);
+ptafdeploy::inference::SFloatTensor MakeFloatTensorFromTensor(
+    const ptafdeploy::inference::STensorBuffer& tensor);
 ptafdeploy::inference::SFloatTensor MakeNchwFloatTensorFromHwcVector(
     string tensor_name,
     const ptafdeploy::inference::Vector& hwc_values,

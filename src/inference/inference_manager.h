@@ -140,12 +140,24 @@ namespace ptafdeploy::inference
         [[nodiscard]] std::vector<STensorBuffer> Infer(const std::vector<STensorView> &inputs) const;
 
         /**
+         * @brief Run any-dtype inference on a tuple of shared host tensors.
+         * @param inputs Tensors matching the loaded model contract, named or in model order.
+         * @return Owned outputs in model output order.
+         * @throws std::exception When unloaded, validation fails, or execution
+         *         fails. Backend exceptions propagate unchanged.
+         */
+        [[nodiscard]] CTensorTuple InferTensors(const CTensorTuple &inputs) const;
+
+        /**
          * @brief Run wrapper-friendly float32 inference.
          * @param inputs Owned float32 tensors matching the model contract.
          * @return Float32 outputs copied into wrapper-safe value types.
-         * @throws std::runtime_error When an output is not float32.
+         * @throws std::runtime_error When an output is not float32; use InferTensors() for
+         *         mixed-dtype models.
+         * @throws std::exception When unloaded, validation fails, or execution fails.
          */
         [[nodiscard]] std::vector<SFloatTensor> InferFloatTensors(const std::vector<SFloatTensor> &inputs) const;
+
         /** @brief Run a one-input/one-output float32 model.
          *  @param input Sole wrapper-safe input tensor.
          *  @return Sole wrapper-safe output tensor.

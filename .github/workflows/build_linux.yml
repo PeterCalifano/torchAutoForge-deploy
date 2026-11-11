@@ -192,7 +192,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install wrapper build and test dependencies
-        run: python -m pip install 'pyparsing>=3.2.5' setuptools wheel pytest
+        run: python -m pip install 'pyparsing>=3.2.5' setuptools wheel pytest numpy onnx
 
       - name: Restore ONNX Runtime cache
         uses: actions/cache@v4
@@ -233,7 +233,7 @@ jobs:
       - name: Test target Python facade
         run: >-
           ctest --test-dir build-ci-python
-          -R 'autoforge_deploy_python_(import|facade_smoke|backend_build_info)'
+          -R 'autoforge_deploy_python_(import|facade_smoke|backend_build_info|typed_tensor_bindings)'
           --output-on-failure --no-tests=error
 
       - name: Build wheel

@@ -11,10 +11,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
 
 #if defined(PTAFDEPLOY_ENABLE_TENSORRT)
 #include <cuda_runtime_api.h>
@@ -130,6 +135,225 @@ TEST_CASE("inference_common_tensor_helpers", "[inference][common]")
     }
 }
 
+TEST_CASE("inference_common_typed_tensors", "[inference][common][typed]")
+{
+    using namespace ptafdeploy::inference;
+    using Catch::Matchers::ContainsSubstring;
+
+    SECTION("C++ element types map to their dtype tags")
+    {
+        STATIC_REQUIRE(GetTensorElementType<bool>() == ETensorElementType::boolean);
+        STATIC_REQUIRE(GetTensorElementType<uint8_t>() == ETensorElementType::uint8);
+        STATIC_REQUIRE(GetTensorElementType<int8_t>() == ETensorElementType::int8);
+        STATIC_REQUIRE(GetTensorElementType<uint16_t>() == ETensorElementType::uint16);
+        STATIC_REQUIRE(GetTensorElementType<int16_t>() == ETensorElementType::int16);
+        STATIC_REQUIRE(GetTensorElementType<uint32_t>() == ETensorElementType::uint32);
+        STATIC_REQUIRE(GetTensorElementType<int32_t>() == ETensorElementType::int32);
+        STATIC_REQUIRE(GetTensorElementType<uint64_t>() == ETensorElementType::uint64);
+        STATIC_REQUIRE(GetTensorElementType<int64_t>() == ETensorElementType::int64);
+        STATIC_REQUIRE(GetTensorElementType<float>() == ETensorElementType::float32);
+        STATIC_REQUIRE(GetTensorElementType<double>() == ETensorElementType::float64);
+    }
+
+    SECTION("Typed values round trip with their dtype and shape")
+    {
+        // 2^53 + 1 and 2^24 + 1 change if a value passes through double or float32.
+        const std::vector<int64_t> int64_values{9007199254740993LL, -7, 0,
+                                                std::numeric_limits<int64_t>::max()};
+        const STensorBuffer int64_tensor =
+            MakeTensorBuffer<int64_t>("matches0", {1, 4}, int64_values);
+        REQUIRE(int64_tensor.descriptor.name == "matches0");
+        REQUIRE(int64_tensor.descriptor.dtype == ETensorElementType::int64);
+        REQUIRE(int64_tensor.descriptor.shape == std::vector<int64_t>{1, 4});
+        REQUIRE(int64_tensor.descriptor.location == EMemoryLocation::host);
+        REQUIRE(int64_tensor.bytes() == 4U * sizeof(int64_t));
+        const std::span<const int64_t> int64_read = GetTensorValues<int64_t>(int64_tensor);
+        REQUIRE(std::vector<int64_t>(int64_read.begin(), int64_read.end()) == int64_values);
+
+        const std::vector<int32_t> int32_values{16777217, -1};
+        const STensorBuffer int32_tensor = MakeTensorBuffer<int32_t>("ids", {2}, int32_values);
+        const std::span<const int32_t> int32_read = GetTensorValues<int32_t>(int32_tensor);
+        REQUIRE(std::vector<int32_t>(int32_read.begin(), int32_read.end()) == int32_values);
+
+        const std::vector<uint8_t> uint8_values{0, 7, 255};
+        const STensorBuffer uint8_tensor = MakeTensorBuffer<uint8_t>("mask", {3, 1}, uint8_values);
+        const std::span<const uint8_t> uint8_read = GetTensorValues<uint8_t>(uint8_tensor);
+        REQUIRE(std::vector<uint8_t>(uint8_read.begin(), uint8_read.end()) == uint8_values);
+
+        const std::vector<float> float_values{1.5F, -2.25F};
+        const STensorBuffer float_tensor = MakeTensorBuffer<float>("scores", {1, 2}, float_values);
+        const std::span<const float> float_read = GetTensorValues<float>(float_tensor);
+        REQUIRE(std::vector<float>(float_read.begin(), float_read.end()) == float_values);
+
+        // The span borrows the tensor storage instead of copying it.
+        REQUIRE(static_cast<const void*>(float_read.data()) == float_tensor.data());
+    }
+
+    SECTION("An empty tensor reads as an empty span")
+    {
+        const STensorBuffer empty = MakeTensorBuffer<float>("empty", {0, 3}, {});
+        REQUIRE(empty.bytes() == 0U);
+        REQUIRE(GetTensorValues<float>(empty).empty());
+    }
+
+    SECTION("Reads never convert between dtypes")
+    {
+        const std::vector<int64_t> values{1, 2};
+        const STensorBuffer tensor = MakeTensorBuffer<int64_t>("matches0", {2}, values);
+        REQUIRE_THROWS_WITH(GetTensorValues<float>(tensor),
+                            ContainsSubstring("'matches0' holds int64 values; requested float32"));
+        REQUIRE_THROWS_AS(GetTensorValues<int32_t>(tensor), std::invalid_argument);
+        REQUIRE_THROWS_AS(GetTensorValues<double>(tensor), std::invalid_argument);
+    }
+
+    SECTION("Value counts and storage must match the shape")
+    {
+        const std::vector<float> three{1.0F, 2.0F, 3.0F};
+        REQUIRE_THROWS_WITH(MakeTensorBuffer<float>("x", {2, 2}, three),
+                            ContainsSubstring("'x' has 3 values; shape [2,2] needs 4"));
+        REQUIRE_THROWS_WITH(MakeTensorBuffer<float>("", {3, 2}, three),
+                            ContainsSubstring("<unnamed> has 3 values"));
+        REQUIRE_THROWS_AS(MakeTensorBuffer<float>("x", {-1, 3}, three), std::invalid_argument);
+
+        STensorBuffer truncated = MakeTensorBuffer<float>("x", {3}, three);
+        truncated.storage.pop_back();
+        REQUIRE_THROWS_WITH(GetTensorValues<float>(truncated),
+                            ContainsSubstring("'x' stores 11 bytes; shape [3] needs 12"));
+    }
+
+    SECTION("Float tensors bridge to typed tensors")
+    {
+        const SFloatTensor float_tensor{"image", {1, 3}, {0.25F, 0.5F, 0.75F}};
+
+        const STensorView view = MakeTensorView(float_tensor);
+        REQUIRE(view.descriptor.name == "image");
+        REQUIRE(view.descriptor.dtype == ETensorElementType::float32);
+        REQUIRE(view.descriptor.shape == float_tensor.shape);
+        REQUIRE(view.data == float_tensor.values.data());
+        REQUIRE(view.bytes == 3U * sizeof(float));
+
+        const STensorBuffer buffer = MakeTensorBuffer(float_tensor);
+        REQUIRE(buffer.descriptor.dtype == ETensorElementType::float32);
+        REQUIRE(buffer.data() != static_cast<const void*>(float_tensor.values.data()));
+        const SFloatTensor round_trip = MakeFloatTensor(buffer);
+        REQUIRE(round_trip.name == float_tensor.name);
+        REQUIRE(round_trip.shape == float_tensor.shape);
+        REQUIRE(round_trip.values == float_tensor.values);
+
+        const std::vector<int64_t> indices{4};
+        REQUIRE_THROWS_WITH(MakeFloatTensor(MakeTensorBuffer<int64_t>("matches0", {1}, indices)),
+                            ContainsSubstring("holds int64 values; requested float32"));
+        REQUIRE_THROWS_AS(MakeTensorBuffer(SFloatTensor{"bad", {2, 2}, {1.0F}}),
+                          std::invalid_argument);
+    }
+}
+
+TEST_CASE("CTensorTuple_shares_tensors_and_keeps_names_unique", "[inference][common][tuple]")
+{
+    using namespace ptafdeploy::inference;
+    using Catch::Matchers::ContainsSubstring;
+
+    const std::vector<float> keypoint_values{1.0F, 0.0F, 0.0F, 1.0F};
+    const std::vector<int64_t> index_values{0, 1};
+    auto keypoints = std::make_shared<STensorBuffer>(
+        MakeTensorBuffer<float>("keypoints0", {1, 2, 2}, keypoint_values));
+    auto indices = std::make_shared<STensorBuffer>(
+        MakeTensorBuffer<int64_t>("matches0", {1, 2}, index_values));
+
+    SECTION("append, get and getByName share the same tensor")
+    {
+        CTensorTuple tuple;
+        tuple.append(keypoints);
+        tuple.append(indices);
+
+        REQUIRE(tuple.size() == 2U);
+        REQUIRE(tuple.get(0).get() == keypoints.get());
+        REQUIRE(tuple.get(1).get() == indices.get());
+        REQUIRE(tuple.getByName("matches0").get() == indices.get());
+        REQUIRE(tuple.names() == std::vector<std::string>{"keypoints0", "matches0"});
+    }
+
+    SECTION("contains holds exactly when getByName succeeds")
+    {
+        CTensorTuple tuple;
+        tuple.append(keypoints);
+
+        REQUIRE(tuple.contains("keypoints0"));
+        REQUIRE_NOTHROW(tuple.getByName("keypoints0"));
+        REQUIRE_FALSE(tuple.contains("missing"));
+        REQUIRE_THROWS_WITH(tuple.getByName("missing"),
+                            ContainsSubstring("no tensor named 'missing'"));
+        REQUIRE_FALSE(tuple.contains(""));
+        REQUIRE_THROWS_WITH(tuple.getByName(""), ContainsSubstring("non-empty name"));
+    }
+
+    SECTION("A duplicate non-empty name is rejected and leaves the tuple unchanged")
+    {
+        CTensorTuple tuple;
+        tuple.append(keypoints);
+        auto duplicate = std::make_shared<STensorBuffer>(*keypoints);
+
+        REQUIRE_THROWS_WITH(tuple.append(duplicate),
+                            ContainsSubstring("already holds a tensor named 'keypoints0'"));
+        REQUIRE(tuple.size() == 1U);
+
+        std::vector<STensorBuffer> outputs{*keypoints, *keypoints};
+        REQUIRE_THROWS_AS(CTensorTuple(std::move(outputs)), std::invalid_argument);
+    }
+
+    SECTION("Several unnamed tensors keep their order")
+    {
+        const std::vector<float> one{1.0F};
+        const std::vector<float> two{2.0F};
+        CTensorTuple tuple;
+        tuple.append(std::make_shared<STensorBuffer>(MakeTensorBuffer<float>("", {1}, one)));
+        tuple.append(std::make_shared<STensorBuffer>(MakeTensorBuffer<float>("", {1}, two)));
+
+        REQUIRE(tuple.size() == 2U);
+        const std::shared_ptr<STensorBuffer> second_tensor = tuple.get(1);
+        const std::span<const float> second = GetTensorValues<float>(*second_tensor);
+        REQUIRE(std::vector<float>(second.begin(), second.end()) == two);
+        REQUIRE(tuple.names() == std::vector<std::string>{"", ""});
+        REQUIRE_FALSE(tuple.contains(""));
+    }
+
+    SECTION("Null tensors and out-of-range positions are rejected")
+    {
+        CTensorTuple tuple;
+        REQUIRE_THROWS_WITH(tuple.append(std::shared_ptr<STensorBuffer>{}),
+                            ContainsSubstring("null tensor"));
+        tuple.append(keypoints);
+
+        REQUIRE_THROWS_AS(tuple.get(1), std::out_of_range);
+        REQUIRE_THROWS_WITH(tuple.get(std::numeric_limits<size_t>::max()),
+                            ContainsSubstring("outside a tuple of 1 tensor(s)"));
+    }
+
+    SECTION("Appending a float tensor copies it as float32")
+    {
+        SFloatTensor prior{"prior_vector", {1, 3}, {0.1F, 0.2F, 0.3F}};
+        CTensorTuple tuple;
+        tuple.append(prior);
+        prior.values[0] = 99.0F;
+
+        const std::shared_ptr<STensorBuffer> stored = tuple.get(0);
+        REQUIRE(stored->descriptor.dtype == ETensorElementType::float32);
+        const std::span<const float> stored_values = GetTensorValues<float>(*stored);
+        REQUIRE(std::vector<float>(stored_values.begin(), stored_values.end()) ==
+                std::vector<float>{0.1F, 0.2F, 0.3F});
+    }
+
+    SECTION("Construction from owned tensors keeps order and moves storage")
+    {
+        std::vector<STensorBuffer> outputs{*keypoints, *indices};
+        const void* keypoint_storage = outputs[0].data();
+        const CTensorTuple tuple(std::move(outputs));
+
+        REQUIRE(tuple.names() == std::vector<std::string>{"keypoints0", "matches0"});
+        REQUIRE(tuple.get(0)->data() == keypoint_storage);
+    }
+}
+
 TEST_CASE("inference_manager_detects_artifact_type", "[inference][facade]")
 {
     using namespace ptafdeploy::inference;
@@ -223,6 +447,15 @@ TEST_CASE("tensorrt_backend_runs_engine_when_fixture_is_provided", "[inference][
     const std::vector<float> values(11, 0.0F);
     const std::vector<float> outputs = manager.InferSingleFloatInput(values, {1, 11});
     REQUIRE(outputs.size() == 2);
+
+    // The tuple path runs the same engine and returns the same float32 output.
+    CTensorTuple inputs;
+    inputs.append(std::make_shared<STensorBuffer>(MakeTensorBuffer<float>("", {1, 11}, values)));
+    const CTensorTuple tuple_outputs = manager.InferTensors(inputs);
+    REQUIRE(tuple_outputs.size() == 1U);
+    const std::shared_ptr<STensorBuffer> tuple_output = tuple_outputs.get(0);
+    const std::span<const float> tuple_values = GetTensorValues<float>(*tuple_output);
+    REQUIRE(std::vector<float>(tuple_values.begin(), tuple_values.end()) == outputs);
 }
 #endif
 

@@ -1,5 +1,5 @@
 # Discover and install all header files
-file(GLOB installable_headers "*.h")
+file(GLOB installable_headers CONFIGURE_DEPENDS "*.h")
 
 # Get the relative path from the root
 file(RELATIVE_PATH relative_path_from_root ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR})
@@ -9,7 +9,7 @@ string(REPLACE "src/" "" relative_path_without_src ${relative_path_from_root})
 
 # Add src files to library
 set(SRC_PATTERN "*.cpp" "*.cu")
-file(GLOB srcLibFiles_local ${SRC_PATTERN})
+file(GLOB srcLibFiles_local CONFIGURE_DEPENDS ${SRC_PATTERN})
 list(FILTER srcLibFiles_local EXCLUDE REGEX "\\.ptx\\.cu$")
 
 # Add directories

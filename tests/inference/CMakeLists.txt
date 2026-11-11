@@ -3,7 +3,7 @@ set(EXCLUDED_LIST "test_to_exclude")
 if(NOT ENABLE_ORT)
   # These sources exercise the ONNX Runtime backend or load the ONNX fixture directly.
   list(APPEND EXCLUDED_LIST
-    testCInferenceManager_ORT testFilmCentroidingOnnx testReloadSafety)
+    testCInferenceManager_ORT testFeatureMatchingOnnx testFilmCentroidingOnnx testReloadSafety)
 endif()
 
 add_tests(${project_name}
@@ -280,6 +280,24 @@ if(ENABLE_TESTS
   set_tests_properties(${LIB_NAMESPACE}_python_backend_build_info PROPERTIES
     WORKING_DIRECTORY "${PROJECT_BINARY_DIR}/python"
     PASS_REGULAR_EXPRESSION "python_backend_build_info=ok")
+
+  # Typed tensors run in every wrapper build; the matcher cases skip without ORT.
+  if(ENABLE_PYTHON_TESTS)
+    add_test(NAME ${LIB_NAMESPACE}_python_typed_tensor_bindings
+      COMMAND ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python:$ENV{PYTHONPATH}"
+              "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+              "PYTHONDONTWRITEBYTECODE=1"
+              ${_python_build_info_executable} -m pytest -q -rs -p no:cacheprovider
+              "${PROJECT_SOURCE_DIR}/tests/python/test_typed_tensor_bindings.py")
+
+    # pytest exits with 5 when the whole module is skipped, for example without numpy.
+    set_tests_properties(${LIB_NAMESPACE}_python_typed_tensor_bindings PROPERTIES
+      WORKING_DIRECTORY "${PROJECT_BINARY_DIR}/python"
+      LABELS "python;pytest"
+      SKIP_RETURN_CODE 5
+      TIMEOUT 120)
+  endif()
 endif()
 
 if(ENABLE_TESTS

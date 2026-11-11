@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -820,4 +822,244 @@ namespace ptafdeploy::inference
 
         return joined_targets;
     }
-}
+
+    /**
+     * @brief C++ arithmetic types that map one-to-one to a dense tensor element type.
+     * @tparam T Candidate element type.
+     */
+    template <typename T>
+    concept TensorElement =
+        std::same_as<T, bool> || std::same_as<T, uint8_t> || std::same_as<T, int8_t> ||
+        std::same_as<T, uint16_t> || std::same_as<T, int16_t> || std::same_as<T, uint32_t> ||
+        std::same_as<T, int32_t> || std::same_as<T, uint64_t> || std::same_as<T, int64_t> ||
+        std::same_as<T, float> || std::same_as<T, double>;
+
+    /**
+     * @brief Map a C++ element type to its dtype tag.
+     * @tparam T Tensor element type.
+     * @return Dtype tag stored in tensor descriptors for `T`.
+     */
+    template <TensorElement T>
+    [[nodiscard]] constexpr ETensorElementType GetTensorElementType() noexcept
+    {
+        if constexpr (std::same_as<T, bool>)
+        {
+            return ETensorElementType::boolean;
+        }
+        else if constexpr (std::same_as<T, uint8_t>)
+        {
+            return ETensorElementType::uint8;
+        }
+        else if constexpr (std::same_as<T, int8_t>)
+        {
+            return ETensorElementType::int8;
+        }
+        else if constexpr (std::same_as<T, uint16_t>)
+        {
+            return ETensorElementType::uint16;
+        }
+        else if constexpr (std::same_as<T, int16_t>)
+        {
+            return ETensorElementType::int16;
+        }
+        else if constexpr (std::same_as<T, uint32_t>)
+        {
+            return ETensorElementType::uint32;
+        }
+        else if constexpr (std::same_as<T, int32_t>)
+        {
+            return ETensorElementType::int32;
+        }
+        else if constexpr (std::same_as<T, uint64_t>)
+        {
+            return ETensorElementType::uint64;
+        }
+        else if constexpr (std::same_as<T, int64_t>)
+        {
+            return ETensorElementType::int64;
+        }
+        else if constexpr (std::same_as<T, float>)
+        {
+            return ETensorElementType::float32;
+        }
+        else
+        {
+            return ETensorElementType::float64;
+        }
+    }
+
+    // Non-template checks behind the typed templates below; not part of the public API.
+    namespace detail
+    {
+        /**
+         * @brief Check that a tensor holds a dtype and a storage size that match its shape.
+         * @param tensor Tensor to read.
+         * @param requested_dtype Dtype the caller wants to read.
+         * @return Number of elements in the tensor.
+         * @throws std::invalid_argument If the dtype differs or the storage does not match the
+         *         shape.
+         */
+        [[nodiscard]] size_t CheckTensorValueAccess(const STensorBuffer &tensor,
+                                                    ETensorElementType requested_dtype);
+
+        /**
+         * @brief Build a host tensor descriptor and check that a value count matches its shape.
+         * @param name Tensor name; may be empty for position-ordered inputs.
+         * @param dtype Element type of the values.
+         * @param shape Concrete non-negative dimensions.
+         * @param value_count Number of values supplied for the tensor.
+         * @return Descriptor located in host memory.
+         * @throws std::invalid_argument If a dimension is negative or the count differs from the
+         *         shape.
+         * @throws std::overflow_error If the element count overflows `size_t`.
+         */
+        [[nodiscard]] STensorDescriptor MakeHostTensorDescriptor(std::string name,
+                                                                 ETensorElementType dtype,
+                                                                 std::vector<int64_t> shape,
+                                                                 size_t value_count);
+    } // namespace detail
+
+    /**
+     * @brief Borrow tensor storage as typed elements.
+     *
+     * Reads never convert: the tensor dtype must be exactly `T`.
+     * @tparam T Element type to read.
+     * @param tensor Tensor whose storage is borrowed.
+     * @return Row-major values, valid while `tensor` storage is unchanged.
+     * @throws std::invalid_argument If the dtype differs from `T` or the storage does not match the
+     *         shape.
+     */
+    template <TensorElement T>
+    [[nodiscard]] std::span<const T> GetTensorValues(const STensorBuffer &tensor)
+    {
+        // Vector storage comes from operator new, which aligns for every element type.
+        static_assert(alignof(T) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__);
+        const size_t count = detail::CheckTensorValueAccess(tensor, GetTensorElementType<T>());
+        if (count == 0U)
+        {
+            return {};
+        }
+
+        return {reinterpret_cast<const T *>(tensor.storage.data()), count};
+    }
+
+    /** @brief Reject temporaries, whose storage would be gone before the span is read. */
+    template <TensorElement T>
+    std::span<const T> GetTensorValues(const STensorBuffer &&tensor) = delete;
+
+    /**
+     * @brief Copy typed values into an owned host tensor tagged with their dtype.
+     * @tparam T Element type of the values.
+     * @param name Tensor name; may be empty for position-ordered inputs.
+     * @param shape Concrete non-negative dimensions.
+     * @param values Row-major values; their count must match the shape.
+     * @return Owned tensor holding a copy of `values`.
+     * @throws std::invalid_argument If a dimension is negative or the count differs from the shape.
+     * @throws std::overflow_error If the element count overflows `size_t`.
+     */
+    template <TensorElement T>
+    [[nodiscard]] STensorBuffer MakeTensorBuffer(std::string name, std::vector<int64_t> shape,
+                                                 std::span<const T> values)
+    {
+        STensorBuffer tensor;
+        tensor.descriptor = detail::MakeHostTensorDescriptor(
+            std::move(name), GetTensorElementType<T>(), std::move(shape), values.size());
+        const std::span<const std::byte> bytes = std::as_bytes(values);
+        tensor.storage.assign(bytes.begin(), bytes.end());
+        return tensor;
+    }
+
+    /**
+     * @brief Borrow a float tensor as a host input view.
+     * @param tensor Float tensor whose values are borrowed.
+     * @return View valid while `tensor` values are unchanged.
+     */
+    [[nodiscard]] STensorView MakeTensorView(const SFloatTensor &tensor);
+
+    /**
+     * @brief Copy a float tensor into an owned float32 tensor.
+     * @param tensor Float tensor to copy.
+     * @return Owned float32 tensor with the same name and shape.
+     * @throws std::invalid_argument If the value count does not match the shape.
+     */
+    [[nodiscard]] STensorBuffer MakeTensorBuffer(const SFloatTensor &tensor);
+
+    /**
+     * @brief Copy a float32 tensor into the float convenience type.
+     * @param tensor Tensor to copy.
+     * @return Float tensor with the same name, shape and values.
+     * @throws std::invalid_argument If the tensor is not float32 or its storage does not match the
+     *         shape.
+     */
+    [[nodiscard]] SFloatTensor MakeFloatTensor(const STensorBuffer &tensor);
+
+    /**
+     * @brief Ordered collection of host tensors of any dtype for multi-input and multi-output
+     * inference.
+     *
+     * Appending and reading share tensors instead of copying their storage, which keeps both
+     * operations O(1) through the Python and MATLAB wrappers. Callers treat shared tensors as
+     * immutable. Every non-empty name is unique, so `contains(name)` holds exactly when
+     * `getByName(name)` succeeds; empty names are allowed for position-ordered inputs.
+     */
+    class CTensorTuple
+    {
+      public:
+        /** @brief Construct an empty tuple. */
+        CTensorTuple() = default;
+
+        /**
+         * @brief Take ownership of tensors in order, such as backend outputs.
+         * @param tensors Tensors moved into the tuple.
+         * @throws std::invalid_argument If two tensors share a non-empty name.
+         */
+        explicit CTensorTuple(std::vector<STensorBuffer> tensors);
+
+        /**
+         * @brief Share a tensor at the end of the tuple.
+         * @param tensor Tensor to share; the tuple keeps it alive.
+         * @throws std::invalid_argument If `tensor` is null or its non-empty name is present.
+         */
+        void append(std::shared_ptr<STensorBuffer> tensor);
+
+        /**
+         * @brief Copy a float tensor to the end of the tuple as float32.
+         * @param float_tensor Float tensor to copy.
+         * @throws std::invalid_argument If its value count does not match its shape or its
+         *         non-empty name is present.
+         */
+        void append(const SFloatTensor &float_tensor);
+
+        /** @brief Return the number of tensors. @return Tuple size. */
+        [[nodiscard]] size_t size() const noexcept;
+
+        /**
+         * @brief Share the tensor at a position.
+         * @param index Zero-based position in tuple order.
+         * @return Shared tensor.
+         * @throws std::out_of_range If `index` is outside the tuple.
+         */
+        [[nodiscard]] std::shared_ptr<STensorBuffer> get(size_t index) const;
+
+        /**
+         * @brief Test whether a tensor has a non-empty name.
+         * @param name Tensor name to find.
+         * @return True if a tensor has this name; false for an empty name.
+         */
+        [[nodiscard]] bool contains(const std::string &name) const;
+
+        /**
+         * @brief Share the tensor with a non-empty name.
+         * @param name Tensor name to find.
+         * @return Shared tensor.
+         * @throws std::invalid_argument If `name` is empty or no tensor has it.
+         */
+        [[nodiscard]] std::shared_ptr<STensorBuffer> getByName(const std::string &name) const;
+
+        /** @brief Return names in tuple order. @return Names, including empty ones. */
+        [[nodiscard]] std::vector<std::string> names() const;
+
+      private:
+        std::vector<std::shared_ptr<STensorBuffer>> tensors_{};
+    };
+} // namespace ptafdeploy::inference

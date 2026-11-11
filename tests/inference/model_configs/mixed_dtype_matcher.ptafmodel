@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "artifact_path": "../test_data/mixed_dtype_matcher.onnx",
+  "task": "feature_matching",
+  "preprocessing": "caller_supplied_tensors",
+  "postprocessing": "raw_model_outputs",
+  "backend": "onnxruntime",
+  "artifact": "onnx",
+  "execution_target_priority": [
+    "cpu"
+  ],
+  "allow_fallback": false,
+  "intra_op_num_threads": 1,
+  "inter_op_num_threads": 1
+}

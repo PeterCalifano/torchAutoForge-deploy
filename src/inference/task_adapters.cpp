@@ -13,6 +13,32 @@
 
 namespace ptafdeploy::inference
 {
+    double NormalizeLogFixedBounds(const double value, const double min_value,
+                                   const double max_value, const double gamma)
+    {
+        if (!std::isfinite(value) || !std::isfinite(min_value) || !std::isfinite(max_value) ||
+            !std::isfinite(gamma) || value <= 0.0 || min_value <= 0.0 || max_value <= min_value ||
+            gamma <= 0.0)
+        {
+            throw std::invalid_argument("Log normalization requires finite arguments, positive "
+                                        "value, minimum and gamma, and maximum > minimum.");
+        }
+
+        const double clipped = std::clamp(value, min_value, max_value);
+        const double log_min = std::log(min_value);
+        double log_span = std::log(max_value) - log_min;
+        double log_offset = std::log(clipped) - log_min;
+
+        // Nearby bounds can have identical rounded logarithms; log1p preserves their interval.
+        if (max_value - min_value < min_value)
+        {
+            log_span = std::log1p((max_value - min_value) / min_value);
+            log_offset = std::log1p((clipped - min_value) / min_value);
+        }
+        const double normalized = log_offset / log_span;
+        return std::pow(std::clamp(normalized, 0.0, 1.0), gamma);
+    }
+
     namespace
     {
         struct SRowLayout
@@ -202,6 +228,100 @@ namespace ptafdeploy::inference
         return MakeNchwFloatTensorFromHwcAccessor(tensor_name, height, width, channels, scale,
                                                   swap_rb, [&hwc_values](const size_t index)
                                                   { return hwc_values[index]; });
+    }
+
+    namespace detail
+    {
+        size_t CheckHwcImageLayout(const size_t height, const size_t width, const size_t channels,
+                                   const bool swap_rb)
+        {
+            if (height == 0U || width == 0U || channels == 0U)
+            {
+                throw std::invalid_argument("Image dimensions must be positive.");
+            }
+            if (swap_rb && channels < 3U)
+            {
+                throw std::invalid_argument(
+                    "RGB/BGR channel swap requires at least three channels.");
+            }
+
+            const size_t pixel_count =
+                CheckedMultiply(height, width, "Image pixel count overflows size_t.");
+            return CheckedMultiply(pixel_count, channels, "Image value count overflows size_t.");
+        }
+    } // namespace detail
+
+    namespace
+    {
+        template <TensorElement T>
+        [[nodiscard]] STensorBuffer ConvertHwcTensorToNchwFloat32(const std::string& tensor_name,
+                                                                  const STensorBuffer& hwc_tensor,
+                                                                  const float scale,
+                                                                  const bool swap_rb)
+        {
+            // Reading first checks the dtype and rejects negative dimensions before they are cast.
+            const std::span<const T> hwc_values = GetTensorValues<T>(hwc_tensor);
+            const std::vector<int64_t>& shape = hwc_tensor.descriptor.shape;
+            const size_t height = static_cast<size_t>(shape[0]);
+            const size_t width = static_cast<size_t>(shape[1]);
+            const size_t channels = shape.size() == 3U ? static_cast<size_t>(shape[2]) : 1U;
+            const size_t value_count =
+                detail::CheckHwcImageLayout(height, width, channels, swap_rb);
+
+            STensorBuffer output;
+            output.descriptor =
+                STensorDescriptor{tensor_name,
+                                  ETensorElementType::float32,
+                                  {1, static_cast<int64_t>(channels), static_cast<int64_t>(height),
+                                   static_cast<int64_t>(width)},
+                                  EMemoryLocation::host};
+            output.storage.resize(
+                CheckedMultiply(value_count, sizeof(float), "Image byte count overflows size_t."));
+
+            // Vector storage comes from operator new, which aligns for float.
+            const std::span<float> nchw_values(reinterpret_cast<float*>(output.storage.data()),
+                                               value_count);
+            detail::WriteNchwFloatValuesFromHwcAccessor(
+                height, width, channels, scale, swap_rb,
+                [hwc_values](const size_t index) { return hwc_values[index]; }, nchw_values);
+            return output;
+        }
+    } // namespace
+
+    STensorBuffer MakeNchwFloat32TensorFromHwcTensor(const std::string& tensor_name,
+                                                     const STensorBuffer& hwc_tensor,
+                                                     const double scale, const bool swap_rb)
+    {
+        const size_t rank = hwc_tensor.descriptor.shape.size();
+        if (rank != 2U && rank != 3U)
+        {
+            throw std::invalid_argument("HWC image tensor must have shape [H,W] or [H,W,C].");
+        }
+        constexpr double kFloatMax = static_cast<double>(std::numeric_limits<float>::max());
+        if (!std::isfinite(scale) || std::abs(scale) > kFloatMax)
+        {
+            throw std::invalid_argument("Image scale must be finite and representable as float32.");
+        }
+
+        const float scale_f = static_cast<float>(scale);
+        switch (hwc_tensor.descriptor.dtype)
+        {
+        case ETensorElementType::uint8:
+            // One bound for the largest sample replaces a check per pixel.
+            if (std::abs(scale) * static_cast<double>(std::numeric_limits<uint8_t>::max()) >
+                kFloatMax)
+            {
+                throw std::invalid_argument("Scaled uint8 image samples must fit float32.");
+            }
+            return ConvertHwcTensorToNchwFloat32<uint8_t>(tensor_name, hwc_tensor, scale_f,
+                                                          swap_rb);
+        case ETensorElementType::float32:
+            return ConvertHwcTensorToNchwFloat32<float>(tensor_name, hwc_tensor, scale_f, swap_rb);
+        default:
+            throw std::invalid_argument("HWC image tensor '" + hwc_tensor.descriptor.name +
+                                        "' is " + ToString(hwc_tensor.descriptor.dtype) +
+                                        "; expected uint8 or float32.");
+        }
     }
 
     std::vector<SFeature2D> DecodeFeatureRows(const SFloatTensor& output,
