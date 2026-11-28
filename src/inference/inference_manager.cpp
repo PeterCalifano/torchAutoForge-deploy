@@ -121,6 +121,32 @@ namespace ptafdeploy::inference
 
             return outputs;
         }
+
+        // The single-input helpers run one view that borrows the caller's values; packing them
+        // into an SFloatTensor list for InferFloatTensors would copy every input value.
+        [[nodiscard]] SFloatTensor InferSingleFloatView(const CInferenceManager& manager,
+                                                        STensorView input)
+        {
+            std::vector<STensorView> input_views;
+            input_views.push_back(std::move(input));
+            std::vector<SFloatTensor> outputs = MakeFloatOutputs(manager.Infer(input_views));
+            if (outputs.size() != 1U)
+            {
+                throw std::runtime_error("Expected exactly one model output tensor.");
+            }
+
+            return std::move(outputs.front());
+        }
+
+        // The view MakeTensorView builds for SFloatTensor{"", shape, values}, borrowed straight
+        // from the caller's vector so the values are not first copied into a tensor.
+        [[nodiscard]] STensorView MakeUnnamedFloatView(const std::vector<float>& values,
+                                                       const std::vector<int64_t>& shape)
+        {
+            return STensorView{
+                STensorDescriptor{"", ETensorElementType::float32, shape, EMemoryLocation::host},
+                values.empty() ? nullptr : values.data(), values.size() * sizeof(float)};
+        }
     } // namespace
 
     void ValidateBackendArtifactCompatibility(const EInferenceBackend backend,
@@ -321,19 +347,13 @@ namespace ptafdeploy::inference
 
     SFloatTensor CInferenceManager::InferSingleFloatTensor(const SFloatTensor& input) const
     {
-        std::vector<SFloatTensor> outputs = InferFloatTensors({input});
-        if (outputs.size() != 1U)
-        {
-            throw std::runtime_error("Expected exactly one model output tensor.");
-        }
-
-        return std::move(outputs.front());
+        return InferSingleFloatView(*this, MakeTensorView(input));
     }
 
     std::vector<float>
     CInferenceManager::InferSingleFloatInput(const std::vector<float>& values,
                                              const std::vector<int64_t>& shape) const
     {
-        return InferSingleFloatTensor(SFloatTensor{"", shape, values}).values;
+        return InferSingleFloatView(*this, MakeUnnamedFloatView(values, shape)).values;
     }
 } // namespace ptafdeploy::inference

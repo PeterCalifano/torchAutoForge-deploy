@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <chrono>
 #include <cstring>
@@ -20,6 +21,7 @@ namespace
     namespace infer = ptafdeploy::inference;
     namespace fs = std::filesystem;
     using Catch::Matchers::ContainsSubstring;
+    using Catch::Matchers::Message;
 
     fs::path GetOrtFixturePath()
     {
@@ -244,6 +246,72 @@ TEST_CASE("CInferenceManager_facade_exposes_wrapper_safe_float_inference",
     REQUIRE(output_values.size() == 2);
     REQUIRE(output_values[0] == Catch::Approx(1.686690331F).margin(1.0e-5F));
     REQUIRE(output_values[1] == Catch::Approx(4.697796822F).margin(1.0e-5F));
+}
+
+TEST_CASE("CInferenceManager_single_float_helpers_return_reference_and_reject_short_values",
+          "[inference][facade][ort]")
+{
+    infer::SInferenceOptions options;
+    options.execution_target_priority = {infer::EExecutionTarget::cpu};
+    options.allow_fallback = false;
+    const infer::CInferenceManager inference_manager(GetOrtFixturePath(), options);
+    const std::vector<float> input_values{1.0F, 2.0F, 3.0F, 4.0F,  5.0F, 6.0F,
+                                          7.0F, 8.0F, 9.0F, 10.0F, 11.0F};
+
+    SECTION("Both helpers return the reference output")
+    {
+        const infer::SFloatTensor output =
+            inference_manager.InferSingleFloatTensor({"input", {1, 11}, input_values});
+        REQUIRE(output.name == "output");
+        REQUIRE(output.shape == std::vector<int64_t>{1, 2});
+        REQUIRE(output.values.size() == 2);
+        REQUIRE(output.values[0] == Catch::Approx(1.686690331F).margin(1.0e-5F));
+        REQUIRE(output.values[1] == Catch::Approx(4.697796822F).margin(1.0e-5F));
+        REQUIRE(inference_manager.InferSingleFloatInput(input_values, {1, 11}) == output.values);
+    }
+
+    SECTION("Values that do not fill the shape are rejected by the backend")
+    {
+        const std::vector<float> short_values(input_values.begin(), input_values.end() - 1);
+        const auto byte_count_mismatch = Message("Input byte count mismatch for tensor: input");
+        REQUIRE_THROWS_MATCHES(inference_manager.InferSingleFloatInput(short_values, {1, 11}),
+                               std::invalid_argument, byte_count_mismatch);
+        REQUIRE_THROWS_MATCHES(
+            inference_manager.InferSingleFloatTensor({"input", {1, 11}, short_values}),
+            std::invalid_argument, byte_count_mismatch);
+    }
+}
+
+TEST_CASE("CInferenceManager_single_float_helpers_require_a_loaded_single_output_model",
+          "[inference][facade][ort]")
+{
+    SECTION("An unloaded manager is rejected")
+    {
+        const infer::CInferenceManager unloaded_manager;
+        const std::vector<float> values(11, 0.0F);
+        const auto unloaded = Message("No inference backend has been loaded.");
+        REQUIRE_THROWS_MATCHES(unloaded_manager.InferSingleFloatInput(values, {1, 11}),
+                               std::runtime_error, unloaded);
+        REQUIRE_THROWS_MATCHES(unloaded_manager.InferSingleFloatTensor({"input", {1, 11}, values}),
+                               std::runtime_error, unloaded);
+    }
+
+    SECTION("A model with two outputs is rejected")
+    {
+        infer::SInferenceOptions options;
+        options.execution_target_priority = {infer::EExecutionTarget::cpu};
+        options.allow_fallback = false;
+        const infer::CInferenceManager manager(
+            fs::path(__FILE__).parent_path() / "test_data" / "one_input_two_outputs.onnx", options);
+        REQUIRE(manager.GetNumInputs() == 1);
+        REQUIRE(manager.GetNumOutputs() == 2);
+
+        const auto not_single_output = Message("Expected exactly one model output tensor.");
+        REQUIRE_THROWS_MATCHES(manager.InferSingleFloatInput({1.0F, 2.0F}, {1, 2}),
+                               std::runtime_error, not_single_output);
+        REQUIRE_THROWS_MATCHES(manager.InferSingleFloatTensor({"x", {1, 2}, {1.0F, 2.0F}}),
+                               std::runtime_error, not_single_output);
+    }
 }
 
 TEST_CASE("CInferenceManager_ORT_preserves_state_after_failed_reload", "[inference][ort]")
