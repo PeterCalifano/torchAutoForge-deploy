@@ -3,6 +3,7 @@
  * @brief Target-owned tensor, artifact, and optional TensorRT behavior tests.
  */
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <inference/inference_common.h>
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <span>
 #include <string>
 #include <vector>
@@ -575,5 +577,151 @@ TEST_CASE("TensorRT failed replacement preserves usable state", "[inference][ten
     options.execution_target_priority.clear();
     REQUIRE_NOTHROW(backend.LoadModel(fixture, options));
     REQUIRE_NOTHROW(backend.Infer(inputs));
+}
+
+namespace
+{
+    namespace infer = ptafdeploy::inference;
+
+    // trtexec recipe for the dynamic-batch engine of the batch tests (profile 1/1/4, FP32
+    // without TF32); README.md documents the same command.
+    constexpr const char* kDynamicEngineRecipe =
+        "trtexec --onnx=tests/matlab/testSamples/tracedSampleModel.onnx "
+        "--minShapes=input:1x11 --optShapes=input:1x11 --maxShapes=input:4x11 --noTF32 "
+        "--saveEngine=tracedSampleModel_dynamic.engine --skipInference";
+
+    // Absolute bound for FP32 engines built without TF32 against the ORT reference.
+    constexpr float kReferenceMargin = 1.0e-4F;
+
+    [[nodiscard]] std::vector<float> MakeSequentialRow()
+    {
+        std::vector<float> row(11);
+        std::iota(row.begin(), row.end(), 1.0F);
+        return row;
+    }
+
+    // tracedSampleModel.onnx maps MakeSequentialRow() to this row in the ORT reference tests.
+    void RequireReferenceRow(const std::span<const float> row)
+    {
+        REQUIRE(row.size() == 2U);
+        REQUIRE(row[0] == Catch::Approx(1.686690331F).margin(kReferenceMargin));
+        REQUIRE(row[1] == Catch::Approx(4.697796822F).margin(kReferenceMargin));
+    }
+
+    /**
+     * @brief Run rows of 11 features and check the per-call contract.
+     * @return Row-major [rows, 2] output values.
+     */
+    [[nodiscard]] std::vector<float>
+    InferRows(const infer::tensorrt::CInferenceManager_TensorRT_Engine& backend,
+              const std::vector<float>& values)
+    {
+        infer::STensorDescriptor descriptor = backend.GetModelMetadata().inputs.front();
+        descriptor.shape = {static_cast<int64_t>(values.size() / 11U), 11};
+        const std::vector<infer::STensorView> inputs{
+            {descriptor, values.data(), values.size() * sizeof(float)}};
+        int caller_device = -1;
+        REQUIRE(cudaGetDevice(&caller_device) == cudaSuccess);
+
+        const auto outputs = backend.Infer(inputs);
+        int current_device = -1;
+        REQUIRE(cudaGetDevice(&current_device) == cudaSuccess);
+        REQUIRE(current_device == caller_device);
+        REQUIRE(outputs.size() == 1U);
+        REQUIRE(outputs.front().descriptor.shape == std::vector<int64_t>{descriptor.shape[0], 2});
+        const std::span<const float> output_values = infer::GetTensorValues<float>(outputs.front());
+        return std::vector<float>(output_values.begin(), output_values.end());
+    }
+
+    /**
+     * @brief Load PTAFDEPLOY_TENSORRT_TEST_ENGINE for a batch test, or skip the test with the
+     *        recipe when the variable is unset or the engine's input batch is static.
+     */
+    [[nodiscard]] std::unique_ptr<infer::tensorrt::CInferenceManager_TensorRT_Engine>
+    LoadDynamicBatchEngine()
+    {
+        const char* fixture = std::getenv("PTAFDEPLOY_TENSORRT_TEST_ENGINE");
+        if (fixture == nullptr || std::string(fixture).empty())
+        {
+            SKIP("Set PTAFDEPLOY_TENSORRT_TEST_ENGINE to a dynamic-batch engine built with: "
+                 << kDynamicEngineRecipe);
+        }
+
+        infer::SInferenceOptions options;
+        options.device_id = GetTensorRtTestDevice();
+        auto backend =
+            std::make_unique<infer::tensorrt::CInferenceManager_TensorRT_Engine>(fixture, options);
+        if (backend->GetModelMetadata().inputs.front().shape.front() >= 0)
+        {
+            SKIP("PTAFDEPLOY_TENSORRT_TEST_ENGINE has a static input batch; build a dynamic-batch "
+                 "engine with: "
+                 << kDynamicEngineRecipe);
+        }
+        return backend;
+    }
+} // namespace
+
+TEST_CASE("TensorRT repeated calls keep the ONNX reference after a rejected call",
+          "[inference][tensorrt]")
+{
+    using namespace ptafdeploy::inference;
+    const char* fixture = std::getenv("PTAFDEPLOY_TENSORRT_TEST_ENGINE");
+    if (fixture == nullptr || std::string(fixture).empty())
+    {
+        SKIP("Set PTAFDEPLOY_TENSORRT_TEST_ENGINE to a compatible engine");
+    }
+
+    SInferenceOptions options;
+    options.device_id = GetTensorRtTestDevice();
+    const tensorrt::CInferenceManager_TensorRT_Engine backend(fixture, options);
+    const std::vector<float> sequential = MakeSequentialRow();
+    const std::vector<float> zeros(11, 0.0F);
+
+    // Alternate two rows whose outputs differ, so a call that skipped the input copy or the
+    // inference would return the previous call's output instead of its own.
+    const std::vector<float> sequential_output = InferRows(backend, sequential);
+    RequireReferenceRow(sequential_output);
+    const std::vector<float> zero_output = InferRows(backend, zeros);
+    REQUIRE(zero_output[0] != Catch::Approx(sequential_output[0]).margin(kReferenceMargin));
+    REQUIRE(zero_output[1] != Catch::Approx(sequential_output[1]).margin(kReferenceMargin));
+    for (int call = 0; call < 2; ++call)
+    {
+        RequireReferenceRow(InferRows(backend, sequential));
+        const std::vector<float> zero_again = InferRows(backend, zeros);
+        REQUIRE(zero_again[0] == Catch::Approx(zero_output[0]).margin(kReferenceMargin));
+        REQUIRE(zero_again[1] == Catch::Approx(zero_output[1]).margin(kReferenceMargin));
+    }
+
+    // A call rejected inside Infer must leave the backend usable. The next call follows a zero
+    // row, so a retained output would fail the reference check.
+    STensorDescriptor descriptor = backend.GetModelMetadata().inputs.front();
+    descriptor.shape = {1, 11};
+    const std::vector<STensorView> truncated{{descriptor, sequential.data(), sizeof(float)}};
+    REQUIRE_THROWS_WITH(backend.Infer(truncated),
+                        Catch::Matchers::ContainsSubstring("Input byte count mismatch"));
+    RequireReferenceRow(InferRows(backend, sequential));
+}
+
+/**
+ * Batch changes need an engine with a dynamic input batch: build one with kDynamicEngineRecipe
+ * and export its path as PTAFDEPLOY_TENSORRT_TEST_ENGINE.
+ */
+TEST_CASE("TensorRT batch changes between calls keep the ONNX reference", "[inference][tensorrt]")
+{
+    INFO("Dynamic-batch engine recipe: " << kDynamicEngineRecipe);
+    const auto backend = LoadDynamicBatchEngine();
+
+    // Two rows grow the device buffers and change the bound shape. Rows are independent, so
+    // each must match its single-row result, and returning to one row must rebind again.
+    const std::vector<float> sequential = MakeSequentialRow();
+    RequireReferenceRow(InferRows(*backend, sequential));
+    const std::vector<float> zero_row = InferRows(*backend, std::vector<float>(11, 0.0F));
+    std::vector<float> two_rows(11, 0.0F);
+    two_rows.insert(two_rows.end(), sequential.begin(), sequential.end());
+    const std::vector<float> two_row_outputs = InferRows(*backend, two_rows);
+    REQUIRE(two_row_outputs[0] == Catch::Approx(zero_row[0]).margin(kReferenceMargin));
+    REQUIRE(two_row_outputs[1] == Catch::Approx(zero_row[1]).margin(kReferenceMargin));
+    RequireReferenceRow(std::span<const float>(two_row_outputs).subspan(2));
+    RequireReferenceRow(InferRows(*backend, sequential));
 }
 #endif

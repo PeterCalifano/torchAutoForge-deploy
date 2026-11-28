@@ -364,6 +364,16 @@ Tests use Catch2 v3 and cover:
 - `run_inference` metadata, input validation, and real inference;
 - the Python wrapper smoke test and the ROS 2 lifecycle bridge.
 
+Build the TensorRT test engine from the checked-in fixture with a dynamic batch
+(profile 1/1/4, FP32 without TF32) so the batch-change test runs too:
+
+```bash
+trtexec --onnx=tests/matlab/testSamples/tracedSampleModel.onnx \
+  --minShapes=input:1x11 --optShapes=input:1x11 --maxShapes=input:4x11 \
+  --noTF32 --saveEngine=tracedSampleModel_dynamic.engine --skipInference
+export PTAFDEPLOY_TENSORRT_TEST_ENGINE=$PWD/tracedSampleModel_dynamic.engine
+```
+
 ## Architecture
 
 ```text

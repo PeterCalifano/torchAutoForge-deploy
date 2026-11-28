@@ -8,9 +8,11 @@
 #include <inference/inference_build_info.h>
 
 #include <algorithm>
+#include <exception>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <utils/logging/CLogger.h>
@@ -312,6 +314,16 @@ namespace ptafdeploy::inference::tensorrt
             return engine.getTensorLocation(tensor_name.c_str()) == nvinfer1::TensorLocation::kHOST;
         }
 
+        /**
+         * @brief Per-engine record of one IO tensor, read once at load and reused across calls:
+         *        where TensorRT expects its memory and the device buffer that stages it.
+         */
+        struct STensorBinding
+        {
+            bool host_location{false}; // Fixed per engine: getTensorLocation() == kHOST.
+            CDeviceBuffer device_buffer{};
+        };
+
         [[nodiscard]] ptafdeploy::inference::STensorDescriptor
         ExtractTensorDescriptor(const nvinfer1::ICudaEngine& engine, const std::string& tensor_name)
         {
@@ -364,7 +376,8 @@ namespace ptafdeploy::inference::tensorrt
 
         void ApplyTensorRtRuntimeOptions(const ptafdeploy::inference::SInferenceOptions& options,
                                          const nvinfer1::ICudaEngine& engine,
-                                         nvinfer1::IExecutionContext& context)
+                                         nvinfer1::IExecutionContext& context,
+                                         const cudaStream_t stream)
         {
             const int32_t num_profiles = engine.getNbOptimizationProfiles();
             if (options.tensorrt_optimization_profile_index < 0 ||
@@ -375,18 +388,23 @@ namespace ptafdeploy::inference::tensorrt
 
             if (options.tensorrt_optimization_profile_index != 0)
             {
-                CCudaStream profile_stream;
                 if (!context.setOptimizationProfileAsync(
-                        options.tensorrt_optimization_profile_index, profile_stream.Get()))
+                        options.tensorrt_optimization_profile_index, stream))
                 {
                     throw std::runtime_error("TensorRT rejected optimization profile index.");
                 }
-                CCudaStream::Check(cudaStreamSynchronize(profile_stream.Get()),
+                CCudaStream::Check(cudaStreamSynchronize(stream),
                                    "synchronize TensorRT optimization profile selection");
             }
         }
     } // namespace
 
+    /**
+     * @brief Loaded engine, execution context, stream, and per-tensor bindings of one model.
+     *
+     * The const Infer() mutates the device buffers and enqueues on the stream;
+     * inference_mutex_ serializes those calls, so one stream per state suffices.
+     */
     struct STensorRtState
     {
         explicit STensorRtState(int device) : device_id(device)
@@ -395,25 +413,41 @@ namespace ptafdeploy::inference::tensorrt
 
         ~STensorRtState()
         {
-            // Destroy device allocations and TensorRT objects on their owning device.
+            // Destroy device allocations, TensorRT objects, and the stream on their owning
+            // device. The stream is idle (Infer() drains it on every exit) and is destroyed
+            // last so it outlives the context that enqueued work on it.
             int previous_device = device_id;
             cudaGetDevice(&previous_device);
             cudaSetDevice(device_id);
-            output_device_buffers.clear();
-            input_device_buffers.clear();
+            output_bindings.clear();
+            input_bindings.clear();
             context.reset();
             engine.reset();
             runtime.reset();
+            stream.reset();
             cudaSetDevice(previous_device);
+        }
+
+        /**
+         * @brief Wait for copies a failed inference call may have left queued on the stream,
+         *        so none of them touches the buffers after the call has unwound.
+         */
+        void drainAfterFailedInference() noexcept
+        {
+            // The original exception is already propagating; a sticky CUDA error resurfaces
+            // on the next call, so the synchronization result is deliberately ignored.
+            static_cast<void>(cudaStreamSynchronize(stream->Get()));
         }
 
         int device_id{};
         CTensorRtLogger logger{};
+        // Optional only so the destructor can release it while device_id is current.
+        std::optional<CCudaStream> stream{};
         std::unique_ptr<nvinfer1::IRuntime> runtime{};
         std::unique_ptr<nvinfer1::ICudaEngine> engine{};
         std::unique_ptr<nvinfer1::IExecutionContext> context{};
-        mutable std::vector<CDeviceBuffer> input_device_buffers{};
-        mutable std::vector<CDeviceBuffer> output_device_buffers{};
+        std::vector<STensorBinding> input_bindings{};  // Ordered as metadata inputs.
+        std::vector<STensorBinding> output_bindings{}; // Ordered as metadata outputs.
     };
 #else
     struct STensorRtState
@@ -433,6 +467,32 @@ namespace ptafdeploy::inference::tensorrt
             static_cast<void>(environment_applied);
             return logger;
         }
+
+        /**
+         * @brief Run STensorRtState::drainAfterFailedInference() when a scope exits by an
+         *        exception, leaving the successful path free of extra CUDA calls.
+         */
+        class CFailedInferenceGuard final
+        {
+          public:
+            explicit CFailedInferenceGuard(STensorRtState& state) noexcept
+                : state_(state), uncaught_exceptions_(std::uncaught_exceptions())
+            {
+            }
+            ~CFailedInferenceGuard()
+            {
+                if (std::uncaught_exceptions() > uncaught_exceptions_)
+                {
+                    state_.drainAfterFailedInference();
+                }
+            }
+            CFailedInferenceGuard(const CFailedInferenceGuard&) = delete;
+            CFailedInferenceGuard& operator=(const CFailedInferenceGuard&) = delete;
+
+          private:
+            STensorRtState& state_;
+            int uncaught_exceptions_{};
+        };
     } // namespace
 #endif
 
@@ -466,6 +526,7 @@ namespace ptafdeploy::inference::tensorrt
         std::vector<char> engine_bytes = ReadBinaryFile(replacement_path);
         InitializeTensorRtPlugins();
         auto replacement_state = std::make_unique<STensorRtState>(replacement_options.device_id);
+        replacement_state->stream.emplace(); // Bound to the device selected by device_scope.
 
         replacement_state->runtime.reset(nvinfer1::createInferRuntime(replacement_state->logger));
         if (replacement_state->runtime == nullptr)
@@ -487,7 +548,7 @@ namespace ptafdeploy::inference::tensorrt
             throw std::runtime_error("Failed to create TensorRT execution context.");
         }
         ApplyTensorRtRuntimeOptions(replacement_options, *replacement_state->engine,
-                                    *replacement_state->context);
+                                    *replacement_state->context, replacement_state->stream->Get());
 
         const int32_t num_io_tensors = replacement_state->engine->getNbIOTensors();
         for (int32_t i = 0; i < num_io_tensors; ++i)
@@ -501,15 +562,19 @@ namespace ptafdeploy::inference::tensorrt
             const std::string tensor_name{tensor_name_ptr};
             const nvinfer1::TensorIOMode io_mode =
                 replacement_state->engine->getTensorIOMode(tensor_name.c_str());
+            const bool requires_host_address =
+                RequiresHostAddress(*replacement_state->engine, tensor_name);
             if (io_mode == nvinfer1::TensorIOMode::kINPUT)
             {
                 replacement_metadata.inputs.push_back(
                     ExtractTensorDescriptor(*replacement_state->engine, tensor_name));
+                replacement_state->input_bindings.emplace_back(requires_host_address);
             }
             else if (io_mode == nvinfer1::TensorIOMode::kOUTPUT)
             {
                 replacement_metadata.outputs.push_back(
                     ExtractTensorDescriptor(*replacement_state->engine, tensor_name));
+                replacement_state->output_bindings.emplace_back(requires_host_address);
             }
         }
 
@@ -519,8 +584,6 @@ namespace ptafdeploy::inference::tensorrt
                 "TensorRT engine must expose at least one input and one output tensor.");
         }
 
-        replacement_state->input_device_buffers.resize(replacement_metadata.inputs.size());
-        replacement_state->output_device_buffers.resize(replacement_metadata.outputs.size());
         replacement_metadata.backend_detail =
             MakeBackendDetail(replacement_options, selected_target);
         // Finish potentially throwing diagnostics before exchanging the loaded state.
@@ -561,7 +624,11 @@ namespace ptafdeploy::inference::tensorrt
         GetLogger().trace("Running TensorRT inference with ", inputs.size(), " input tensor(s).");
 
         CCudaDeviceScope device_scope(options_.device_id);
-        CCudaStream stream;
+        const cudaStream_t stream = state_->stream->Get();
+        // From here on a throw may leave copies queued on the persistent stream. The outputs
+        // are declared first so the guard drains copies into them before they are released.
+        std::vector<ptafdeploy::inference::STensorBuffer> outputs;
+        const CFailedInferenceGuard failure_guard(*state_);
 
         const std::vector<const ptafdeploy::inference::STensorView*> ordered_inputs =
             ptafdeploy::inference::OrderInputViews(metadata_.inputs, inputs);
@@ -581,18 +648,19 @@ namespace ptafdeploy::inference::tensorrt
                                             expected_descriptor.name);
             }
 
+            STensorBinding& binding = state_->input_bindings[i];
             void* tensor_address = const_cast<void*>(input_view.data);
-            if (!RequiresHostAddress(*state_->engine, expected_descriptor.name))
+            if (!binding.host_location)
             {
-                state_->input_device_buffers[i].EnsureCapacity(input_view.bytes);
+                binding.device_buffer.EnsureCapacity(input_view.bytes);
                 if (input_view.bytes > 0U)
                 {
-                    CCudaStream::Check(cudaMemcpyAsync(state_->input_device_buffers[i].Data(),
+                    CCudaStream::Check(cudaMemcpyAsync(binding.device_buffer.Data(),
                                                        input_view.data, input_view.bytes,
-                                                       cudaMemcpyHostToDevice, stream.Get()),
+                                                       cudaMemcpyHostToDevice, stream),
                                        "copy TensorRT input to device");
                 }
-                tensor_address = state_->input_device_buffers[i].Data();
+                tensor_address = binding.device_buffer.Data();
             }
 
             if (!state_->context->setTensorAddress(expected_descriptor.name.c_str(),
@@ -603,7 +671,6 @@ namespace ptafdeploy::inference::tensorrt
             }
         }
 
-        std::vector<ptafdeploy::inference::STensorBuffer> outputs;
         outputs.reserve(metadata_.outputs.size());
         for (size_t i = 0; i < metadata_.outputs.size(); ++i)
         {
@@ -618,11 +685,12 @@ namespace ptafdeploy::inference::tensorrt
             }
 
             outputs.push_back(ptafdeploy::inference::MakeOwnedTensorBuffer(descriptor));
+            STensorBinding& binding = state_->output_bindings[i];
             void* tensor_address = outputs.back().data();
-            if (!RequiresHostAddress(*state_->engine, descriptor.name))
+            if (!binding.host_location)
             {
-                state_->output_device_buffers[i].EnsureCapacity(outputs.back().bytes());
-                tensor_address = state_->output_device_buffers[i].Data();
+                binding.device_buffer.EnsureCapacity(outputs.back().bytes());
+                tensor_address = binding.device_buffer.Data();
             }
 
             if (!state_->context->setTensorAddress(descriptor.name.c_str(), tensor_address))
@@ -632,24 +700,24 @@ namespace ptafdeploy::inference::tensorrt
             }
         }
 
-        if (!state_->context->enqueueV3(stream.Get()))
+        if (!state_->context->enqueueV3(stream))
         {
             throw std::runtime_error("TensorRT enqueueV3 failed.");
         }
 
         for (size_t i = 0; i < outputs.size(); ++i)
         {
-            if (!RequiresHostAddress(*state_->engine, outputs[i].descriptor.name) &&
-                outputs[i].bytes() > 0U)
+            const STensorBinding& binding = state_->output_bindings[i];
+            if (!binding.host_location && outputs[i].bytes() > 0U)
             {
-                CCudaStream::Check(
-                    cudaMemcpyAsync(outputs[i].data(), state_->output_device_buffers[i].Data(),
-                                    outputs[i].bytes(), cudaMemcpyDeviceToHost, stream.Get()),
-                    "copy TensorRT output to host");
+                CCudaStream::Check(cudaMemcpyAsync(outputs[i].data(), binding.device_buffer.Data(),
+                                                   outputs[i].bytes(), cudaMemcpyDeviceToHost,
+                                                   stream),
+                                   "copy TensorRT output to host");
             }
         }
 
-        CCudaStream::Check(cudaStreamSynchronize(stream.Get()), "synchronize TensorRT stream");
+        CCudaStream::Check(cudaStreamSynchronize(stream), "synchronize TensorRT stream");
         return outputs;
 #else
         (void)inputs;
