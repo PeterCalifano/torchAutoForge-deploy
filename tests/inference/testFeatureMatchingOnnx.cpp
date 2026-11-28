@@ -128,6 +128,27 @@ TEST_CASE("feature_matching_onnx_runs_mixed_dtype_tuples", "[inference][feature_
         REQUIRE(ReadFloat32(*outputs.getByName("matching_scores0")) == std::vector<float>{12.0F});
     }
 
+    SECTION("No keypoints in the first image give empty outputs that keep shape and dtype")
+    {
+        // Case Z: N = 0, M = 2, D = 2.
+        const std::vector<infer::SFloatTensor> inputs{
+            {"keypoints0", {1, 0, 2}, {}},   {"keypoints1", {1, 2, 2}, {1.0F, 1.0F, 0.0F, -1.0F}},
+            {"descriptors0", {1, 2, 0}, {}}, {"descriptors1", {1, 2, 2}, {1.0F, 0.0F, 0.0F, 2.0F}},
+            {"scores0", {1, 0}, {}},         {"scores1", {1, 2}, {1.0F, 4.0F}}};
+        const infer::CTensorTuple outputs = model.InferTensors(MakeInputTuple(inputs));
+
+        const infer::STensorBuffer& scores = *outputs.getByName("scores");
+        const infer::STensorBuffer& matches = *outputs.getByName("matches0");
+        const infer::STensorBuffer& matching_scores = *outputs.getByName("matching_scores0");
+        REQUIRE(scores.descriptor.shape == std::vector<int64_t>{1, 0, 2});
+        REQUIRE(matches.descriptor.dtype == infer::ETensorElementType::int64);
+        REQUIRE(matches.descriptor.shape == std::vector<int64_t>{1, 0});
+        REQUIRE(matching_scores.descriptor.shape == std::vector<int64_t>{1, 0});
+        REQUIRE(ReadFloat32(scores).empty());
+        REQUIRE(ReadInt64(matches).empty());
+        REQUIRE(ReadFloat32(matching_scores).empty());
+    }
+
     SECTION("The float helpers explain how to run a mixed-dtype model")
     {
         REQUIRE_THROWS_WITH(model.InferFloatTensors(MakeCaseAInputs()),

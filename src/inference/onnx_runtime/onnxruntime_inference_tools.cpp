@@ -13,7 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstring>
+#include <cstddef>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -324,17 +324,21 @@ namespace ptafdeploy::inference::onnxruntime
             }
 
             auto tensor_info = tensor_value.GetTensorTypeAndShapeInfo();
-            ptafdeploy::inference::STensorDescriptor descriptor = base_descriptor;
+            ptafdeploy::inference::STensorBuffer output_buffer;
+            ptafdeploy::inference::STensorDescriptor& descriptor = output_buffer.descriptor;
+            descriptor.name = base_descriptor.name;
             descriptor.dtype = ConvertOrtType(tensor_info.GetElementType());
             descriptor.shape = tensor_info.GetShape();
             descriptor.location = ptafdeploy::inference::EMemoryLocation::host;
 
-            ptafdeploy::inference::STensorBuffer output_buffer =
-                ptafdeploy::inference::MakeOwnedTensorBuffer(descriptor);
-            if (!output_buffer.storage.empty())
+            // Copy the output in one pass: allocating the storage first would zero-fill every byte
+            // before the copy overwrote it. An empty tensor may have no data pointer to read.
+            const size_t byte_count = ptafdeploy::inference::ComputeByteCount(descriptor);
+            if (byte_count > 0U)
             {
-                std::memcpy(output_buffer.storage.data(), tensor_value.GetTensorRawData(),
-                            output_buffer.storage.size());
+                const auto* const first =
+                    static_cast<const std::byte*>(tensor_value.GetTensorRawData());
+                output_buffer.storage.assign(first, first + byte_count);
             }
 
             return output_buffer;
