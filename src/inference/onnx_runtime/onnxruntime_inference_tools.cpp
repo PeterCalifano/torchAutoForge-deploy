@@ -316,7 +316,8 @@ namespace ptafdeploy::inference::onnxruntime
 
         [[nodiscard]] ptafdeploy::inference::STensorBuffer
         CopyOrtTensorToOwnedBuffer(const ptafdeploy::inference::STensorDescriptor& base_descriptor,
-                                   const Ort::Value& tensor_value)
+                                   const Ort::Value& tensor_value,
+                                   const std::uint64_t max_allocation_bytes)
         {
             if (!tensor_value.IsTensor())
             {
@@ -334,6 +335,8 @@ namespace ptafdeploy::inference::onnxruntime
             // Copy the output in one pass: allocating the storage first would zero-fill every byte
             // before the copy overwrote it. An empty tensor may have no data pointer to read.
             const size_t byte_count = ptafdeploy::inference::ComputeByteCount(descriptor);
+            ptafdeploy::inference::CheckAllocationRequest(byte_count, max_allocation_bytes,
+                                                          "ONNX Runtime output copy");
             if (byte_count > 0U)
             {
                 const auto* const first =
@@ -554,8 +557,8 @@ namespace ptafdeploy::inference::onnxruntime
         outputs.reserve(ort_outputs.size());
         for (size_t i = 0; i < ort_outputs.size(); ++i)
         {
-            outputs.push_back(
-                CopyOrtTensorToOwnedBuffer(model_metadata_.outputs[i], ort_outputs[i]));
+            outputs.push_back(CopyOrtTensorToOwnedBuffer(model_metadata_.outputs[i], ort_outputs[i],
+                                                         options_.max_allocation_bytes));
         }
 
         return outputs;

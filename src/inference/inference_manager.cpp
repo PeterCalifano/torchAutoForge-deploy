@@ -39,6 +39,7 @@ namespace ptafdeploy::inference
             options.log_id = runtime_config.log_id;
             options.tensorrt_optimization_profile_index =
                 runtime_config.tensorrt_optimization_profile_index;
+            options.max_allocation_bytes = runtime_config.max_allocation_bytes;
             return options;
         }
 

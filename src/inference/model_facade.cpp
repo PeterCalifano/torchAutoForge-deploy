@@ -212,6 +212,10 @@ namespace ptafdeploy::inference
             if (document.HasMember("tensorrt_optimization_profile_index"))
                 runtime.SetTensorRtOptimizationProfileIndex(
                     document["tensorrt_optimization_profile_index"].GetInt());
+            if (document.HasMember("max_allocation_bytes"))
+            {
+                runtime.SetMaxAllocationBytes(document["max_allocation_bytes"].GetUint64());
+            }
             if (document.HasMember("execution_target_priority"))
             {
                 for (const auto& target : document["execution_target_priority"].GetArray())

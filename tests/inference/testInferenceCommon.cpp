@@ -724,4 +724,24 @@ TEST_CASE("TensorRT batch changes between calls keep the ONNX reference", "[infe
     RequireReferenceRow(std::span<const float>(two_row_outputs).subspan(2));
     RequireReferenceRow(InferRows(*backend, sequential));
 }
+
+TEST_CASE("TensorRT refuses an engine file above the allocation limit",
+          "[inference][tensorrt][allocation_limit]")
+{
+    using namespace ptafdeploy::inference;
+    const char* fixture = std::getenv("PTAFDEPLOY_TENSORRT_TEST_ENGINE");
+    if (fixture == nullptr || std::string(fixture).empty())
+    {
+        SKIP("Set PTAFDEPLOY_TENSORRT_TEST_ENGINE to a compatible engine");
+    }
+
+    // Any engine file is larger than one byte, so loading stops before reading it.
+    SInferenceOptions options;
+    options.device_id = GetTensorRtTestDevice();
+    options.max_allocation_bytes = 1;
+    REQUIRE_THROWS_WITH(tensorrt::CInferenceManager_TensorRT_Engine(fixture, options),
+                        Catch::Matchers::ContainsSubstring("TensorRT engine file") &&
+                            Catch::Matchers::ContainsSubstring("max_allocation_bytes=1"));
+}
+
 #endif

@@ -131,6 +131,8 @@ class SRuntimeConfig
     void SetLogId(string value);
     int GetTensorRtOptimizationProfileIndex() const;
     void SetTensorRtOptimizationProfileIndex(int value);
+    uint64_t GetMaxAllocationBytes() const;
+    void SetMaxAllocationBytes(uint64_t value);
     void ClearExecutionTargetPriority();
     void AddExecutionTarget(ptafdeploy::inference::EExecutionTarget target);
     void UseCpuOnly();

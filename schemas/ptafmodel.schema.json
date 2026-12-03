@@ -97,6 +97,12 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 2147483647
+    },
+    "max_allocation_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615,
+      "description": "Byte limit for one native buffer request; 0 means no limit. It does not bound total model memory."
     }
   }
 }

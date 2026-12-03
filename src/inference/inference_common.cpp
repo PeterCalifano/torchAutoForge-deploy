@@ -1,6 +1,6 @@
 /**
  * @file inference_common.cpp
- * @brief Typed access to host tensors and the shared-tensor tuple.
+ * @brief Typed access to host tensors, the shared-tensor tuple and the allocation limit.
  */
 
 #include "inference_common.h"
@@ -190,5 +190,17 @@ namespace ptafdeploy::inference
         }
 
         return names;
+    }
+
+    void CheckAllocationRequest(const std::uint64_t bytes, const std::uint64_t max_allocation_bytes,
+                                const std::string_view operation)
+    {
+        if (max_allocation_bytes != 0U && bytes > max_allocation_bytes)
+        {
+            throw std::runtime_error(
+                "Native allocation refused for " + std::string(operation) +
+                ": requested_bytes=" + std::to_string(bytes) +
+                ", max_allocation_bytes=" + std::to_string(max_allocation_bytes));
+        }
     }
 } // namespace ptafdeploy::inference

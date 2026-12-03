@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -228,6 +229,8 @@ namespace ptafdeploy::inference
         bool enable_profiling{false};
         std::string log_id{"autoforge_deploy"};
         int tensorrt_optimization_profile_index{0};
+        /** @brief Byte limit for one native buffer request; zero means no limit. */
+        std::uint64_t max_allocation_bytes{0};
     };
 
     /**
@@ -248,6 +251,8 @@ namespace ptafdeploy::inference
         bool enable_profiling{false};
         std::string log_id{"autoforge_deploy"};
         int tensorrt_optimization_profile_index{0};
+        /** @brief Byte limit for one native buffer request; zero means no limit. */
+        std::uint64_t max_allocation_bytes{0};
 
         [[nodiscard]] EInferenceBackend GetBackend() const noexcept
         {
@@ -349,6 +354,18 @@ namespace ptafdeploy::inference
                 throw std::invalid_argument("TensorRT optimization profile index must be non-negative.");
             }
             tensorrt_optimization_profile_index = value;
+        }
+
+        /** @brief Return the byte limit for one native buffer request; zero means no limit. */
+        [[nodiscard]] std::uint64_t GetMaxAllocationBytes() const noexcept
+        {
+            return max_allocation_bytes;
+        }
+
+        /** @brief Set the byte limit for one native buffer request; zero removes it. */
+        void SetMaxAllocationBytes(const std::uint64_t value) noexcept
+        {
+            max_allocation_bytes = value;
         }
 
         /** @brief Clear explicit target priority so the backend applies its default. */
@@ -664,15 +681,32 @@ namespace ptafdeploy::inference
     }
 
     /**
+     * @brief Refuse a native buffer request above a non-zero byte limit.
+     * @param bytes Requested byte count.
+     * @param max_allocation_bytes Byte limit for one request; zero means no limit.
+     * @param operation Name of the requesting operation, reported in the error message.
+     * @throws std::runtime_error If `bytes` exceeds a non-zero limit. The message names the
+     *         operation, the requested bytes and the limit.
+     */
+    void CheckAllocationRequest(std::uint64_t bytes, std::uint64_t max_allocation_bytes,
+                                std::string_view operation);
+
+    /**
      * @brief Allocate an owned output buffer for a concrete tensor descriptor.
      * @param descriptor Concrete dense tensor descriptor copied into the result.
+     * @param max_allocation_bytes Byte limit for one request; zero means no limit.
      * @return Zero-initialized owned byte storage of the required size.
+     * @throws std::runtime_error If the byte count exceeds a non-zero limit.
      */
-    [[nodiscard]] inline STensorBuffer MakeOwnedTensorBuffer(const STensorDescriptor &descriptor)
+    [[nodiscard]] inline STensorBuffer
+    MakeOwnedTensorBuffer(const STensorDescriptor &descriptor,
+                          const std::uint64_t max_allocation_bytes = 0)
     {
         STensorBuffer buffer;
         buffer.descriptor = descriptor;
-        buffer.storage.resize(ComputeByteCount(descriptor));
+        const size_t bytes = ComputeByteCount(descriptor);
+        CheckAllocationRequest(bytes, max_allocation_bytes, "owned tensor buffer");
+        buffer.storage.resize(bytes);
         return buffer;
     }
 

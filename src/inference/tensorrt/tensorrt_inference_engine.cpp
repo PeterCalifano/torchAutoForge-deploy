@@ -170,13 +170,16 @@ namespace ptafdeploy::inference::tensorrt
                 return *this;
             }
 
-            void EnsureCapacity(const size_t bytes)
+            /** @brief Grow the buffer to `bytes`, refusing growth above a non-zero limit. */
+            void EnsureCapacity(const size_t bytes, const std::uint64_t max_allocation_bytes)
             {
                 if (bytes <= capacity_bytes_)
                 {
                     return;
                 }
 
+                // Refuse before freeing, so a refused growth keeps the current buffer.
+                CheckAllocationRequest(bytes, max_allocation_bytes, "TensorRT device buffer");
                 if (data_ != nullptr)
                 {
                     CCudaStream::Check(cudaFree(data_), "free TensorRT device buffer");
@@ -202,7 +205,26 @@ namespace ptafdeploy::inference::tensorrt
             size_t capacity_bytes_{0};
         };
 
-        [[nodiscard]] std::vector<char> ReadBinaryFile(const fs::path& path)
+        /** @brief Refuse an engine whose execution context needs more device memory than the
+         *         limit, before the context allocates it. */
+        void CheckContextAllocation(const nvinfer1::ICudaEngine& engine,
+                                    const std::uint64_t max_allocation_bytes)
+        {
+#if NV_TENSORRT_MAJOR > 10 || (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR >= 1)
+            const int64_t reported_bytes = engine.getDeviceMemorySizeV2();
+#else
+            const auto reported_bytes = static_cast<int64_t>(engine.getDeviceMemorySize());
+#endif
+            if (reported_bytes < 0)
+            {
+                throw std::runtime_error("TensorRT reported a negative execution-context size.");
+            }
+            CheckAllocationRequest(static_cast<std::uint64_t>(reported_bytes), max_allocation_bytes,
+                                   "TensorRT execution context");
+        }
+
+        [[nodiscard]] std::vector<char> ReadBinaryFile(const fs::path& path,
+                                                       const std::uint64_t max_allocation_bytes)
         {
             if (!fs::exists(path) || !fs::is_regular_file(path))
             {
@@ -231,6 +253,8 @@ namespace ptafdeploy::inference::tensorrt
                 throw std::invalid_argument("TensorRT engine file is empty: " + path.string());
             }
 
+            CheckAllocationRequest(static_cast<std::uint64_t>(file_size), max_allocation_bytes,
+                                   "TensorRT engine file");
             std::vector<char> bytes(static_cast<size_t>(file_size));
             stream.seekg(0, std::ios::beg);
             if (!stream.read(bytes.data(), file_size))
@@ -523,7 +547,8 @@ namespace ptafdeploy::inference::tensorrt
 
         CCudaDeviceScope device_scope(replacement_options.device_id);
 
-        std::vector<char> engine_bytes = ReadBinaryFile(replacement_path);
+        std::vector<char> engine_bytes =
+            ReadBinaryFile(replacement_path, replacement_options.max_allocation_bytes);
         InitializeTensorRtPlugins();
         auto replacement_state = std::make_unique<STensorRtState>(replacement_options.device_id);
         replacement_state->stream.emplace(); // Bound to the device selected by device_scope.
@@ -542,6 +567,8 @@ namespace ptafdeploy::inference::tensorrt
             throw std::runtime_error("Failed to deserialize TensorRT engine" + detail);
         }
 
+        CheckContextAllocation(*replacement_state->engine,
+                               replacement_options.max_allocation_bytes);
         replacement_state->context.reset(replacement_state->engine->createExecutionContext());
         if (replacement_state->context == nullptr)
         {
@@ -652,7 +679,8 @@ namespace ptafdeploy::inference::tensorrt
             void* tensor_address = const_cast<void*>(input_view.data);
             if (!binding.host_location)
             {
-                binding.device_buffer.EnsureCapacity(input_view.bytes);
+                binding.device_buffer.EnsureCapacity(input_view.bytes,
+                                                     options_.max_allocation_bytes);
                 if (input_view.bytes > 0U)
                 {
                     CCudaStream::Check(cudaMemcpyAsync(binding.device_buffer.Data(),
@@ -684,12 +712,14 @@ namespace ptafdeploy::inference::tensorrt
                                          descriptor.name);
             }
 
-            outputs.push_back(ptafdeploy::inference::MakeOwnedTensorBuffer(descriptor));
+            outputs.push_back(ptafdeploy::inference::MakeOwnedTensorBuffer(
+                descriptor, options_.max_allocation_bytes));
             STensorBinding& binding = state_->output_bindings[i];
             void* tensor_address = outputs.back().data();
             if (!binding.host_location)
             {
-                binding.device_buffer.EnsureCapacity(outputs.back().bytes());
+                binding.device_buffer.EnsureCapacity(outputs.back().bytes(),
+                                                     options_.max_allocation_bytes);
                 tensor_address = binding.device_buffer.Data();
             }
 
