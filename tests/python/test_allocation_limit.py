@@ -100,17 +100,28 @@ def test_manifest_rejects_non_uint64_limits(value: object, tmp_path: Path) -> No
 
 
 @requires_ort
-def test_refused_output_leaves_the_session_usable(tmp_path: Path) -> None:
-    """A 20-byte output exceeds a 16-byte limit; smaller results still work afterwards."""
+def test_refused_output_logs_and_leaves_the_session_usable(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Log the 20-byte refusal under a 16-byte limit and keep using the session."""
+    monkeypatch.setenv("PTAFDEPLOY_LOG_LEVEL", "error")
     model = tmp_path / "dynamic.onnx"
     write_identity(model)
     manager = ptaf.CInferenceManager()
     manager.LoadModelWithRuntimeConfig(str(model), make_runtime(16))
+    capfd.readouterr()
     assert infer_values(manager, [4.0, -2.0]) == [4.0, -2.0]
-    with pytest.raises(RuntimeError, match="max_allocation_bytes"):
+    assert capfd.readouterr().err == ""
+    refusal = (
+        "Native allocation refused for ONNX Runtime output copy: "
+        "requested_bytes=20, max_allocation_bytes=16"
+    )
+    with pytest.raises(RuntimeError, match=refusal):
         infer_values(manager, [1.0, 2.0, 3.0, 4.0, 5.0])
+    assert f"[inference_common][ERROR] {refusal}" in capfd.readouterr().err.splitlines()
     assert infer_values(manager, []) == []
     assert infer_values(manager, [-3.0]) == [-3.0]
+    assert capfd.readouterr().err == ""
 
 
 @requires_ort

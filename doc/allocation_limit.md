@@ -6,6 +6,8 @@ whose message names the operation, the requested bytes and the limit, for exampl
 `requested_bytes=20, max_allocation_bytes=16`. The loaded model stays usable: later
 calls with smaller requests run normally.
 
+The library also logs the refusal message through `CLogger` at error level.
+
 Set the limit in a model manifest when the application has a known budget:
 
 ```json

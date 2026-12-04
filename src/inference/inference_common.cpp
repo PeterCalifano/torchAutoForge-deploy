@@ -6,6 +6,8 @@
 #include "inference_common.h"
 
 #include <algorithm>
+#include <iostream>
+#include <utils/logging/CLogger.h>
 
 namespace ptafdeploy::inference
 {
@@ -197,10 +199,16 @@ namespace ptafdeploy::inference
     {
         if (max_allocation_bytes != 0U && bytes > max_allocation_bytes)
         {
-            throw std::runtime_error(
+            const std::string message =
                 "Native allocation refused for " + std::string(operation) +
                 ": requested_bytes=" + std::to_string(bytes) +
-                ", max_allocation_bytes=" + std::to_string(max_allocation_bytes));
+                ", max_allocation_bytes=" + std::to_string(max_allocation_bytes);
+            static logging::CLogger logger("inference_common", logging::ELogLevel::Error,
+                                           logging::ELogColorMode::Disabled, std::cout, std::cerr);
+            static const bool environment_applied = logger.setLevelFromEnvironment();
+            static_cast<void>(environment_applied);
+            logger.error(message);
+            throw std::runtime_error(message);
         }
     }
 } // namespace ptafdeploy::inference
