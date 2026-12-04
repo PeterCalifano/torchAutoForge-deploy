@@ -185,8 +185,9 @@ namespace ptafdeploy::utils::inference_output
     }
     void PrepareOutput(const fs::path& output, const fs::path& input)
     {
-        const auto source = fs::weakly_canonical(input);
-        const auto destination = fs::weakly_canonical(output);
+        // weakly_canonical can preserve a relative spelling when no component exists.
+        const auto source = fs::weakly_canonical(fs::absolute(input));
+        const auto destination = fs::weakly_canonical(fs::absolute(output));
         auto relative = source.lexically_relative(destination);
         if (relative.empty() || *relative.begin() != "..")
             throw std::invalid_argument("Output must not equal or contain the input location");

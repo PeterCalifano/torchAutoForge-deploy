@@ -73,6 +73,10 @@ TEST_CASE("value_parsing_reads_only_finite_floats", "[parsing][value]")
     REQUIRE(parsing::ParseFiniteFloat("+0.25", "--fill") == Catch::Approx(0.25F));
     REQUIRE(parsing::ParseFiniteFloat("0x1p2", "--fill") == Catch::Approx(4.0F));
     REQUIRE(parsing::ParseFiniteFloat("-0X1p1", "--fill") == Catch::Approx(-2.0F));
+    REQUIRE(parsing::ParseFiniteFloat("+0x1p+2", "--fill") == Catch::Approx(4.0F));
+    REQUIRE(parsing::ParseFiniteFloat("-0x1p-2", "--fill") == Catch::Approx(-0.25F));
+    REQUIRE_THROWS_WITH(parsing::ParseFiniteFloat("0x-1", "--fill"),
+                        "--fill: invalid finite float '0x-1'");
 
     REQUIRE_THROWS_AS(
         parsing::ParseFiniteFloat("1.0suffix", "--fill"),

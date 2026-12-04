@@ -160,8 +160,7 @@ namespace ptafdeploy::utils::parsing
         bool negate_hexadecimal = false;
 
         // Preserve the hexadecimal grammar accepted by the former std::stof
-        // implementation. from_chars hex mode expects neither a sign nor the
-        // 0x prefix, so apply those pieces explicitly.
+        // implementation. Apply the leading sign and strip the prefix for from_chars.
         std::string_view unsigned_token = numeric_token;
         if (unsigned_token.front() == '-')
         {
@@ -190,6 +189,7 @@ namespace ptafdeploy::utils::parsing
             parsed_value = -parsed_value;
         }
         if (error != std::errc{} ||
+            (format == std::chars_format::hex && conversion_token.starts_with('-')) ||
             parsed_end != conversion_token.data() + conversion_token.size() ||
             !std::isfinite(parsed_value))
         {

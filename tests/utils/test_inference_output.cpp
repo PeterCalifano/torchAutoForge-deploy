@@ -95,6 +95,33 @@ TEST_CASE("Incomplete reports omit uncommitted tails and retain custom fields", 
     REQUIRE_THROWS_AS(inference_output::CReport(test_directory, {}), std::invalid_argument);
 }
 
+TEST_CASE("Output preparation accepts a new relative directory next to a relative input",
+          "[utils][output]")
+{
+    const auto work_directory =
+        filesystem::temp_directory_path() /
+        ("ptaf-relative-output-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(filesystem::create_directory(work_directory));
+    struct CWorkingDirectoryGuard
+    {
+        filesystem::path original;
+        filesystem::path owned;
+
+        ~CWorkingDirectoryGuard()
+        {
+            std::error_code ignored;
+            filesystem::current_path(original, ignored);
+            filesystem::remove_all(owned, ignored);
+        }
+    } guard{filesystem::current_path(), work_directory};
+    filesystem::current_path(work_directory);
+    REQUIRE(filesystem::create_directories("input/images"));
+
+    inference_output::PrepareOutput("out/sub", "input/images");
+    REQUIRE(filesystem::is_directory("out/sub"));
+}
+
 TEST_CASE("Report reader preserves incomplete and singleton arrays and rejects malformed schemas",
           "[utils][output]")
 {
