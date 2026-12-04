@@ -216,6 +216,13 @@ namespace ptafdeploy::inference
             {
                 runtime.SetMaxAllocationBytes(document["max_allocation_bytes"].GetUint64());
             }
+            if (document.HasMember("ort_tensorrt_engine_cache_path"))
+            {
+                runtime.SetOrtTensorRtEngineCachePath(
+                    ResolveRelativePath(std::filesystem::absolute(config_path),
+                                        document["ort_tensorrt_engine_cache_path"].GetString())
+                        .string());
+            }
             if (document.HasMember("execution_target_priority"))
             {
                 for (const auto& target : document["execution_target_priority"].GetArray())

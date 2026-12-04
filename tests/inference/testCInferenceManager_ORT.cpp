@@ -14,6 +14,8 @@
 #include <fstream>
 #include <inference/inference_manager.h>
 #include <inference/onnx_runtime/onnxruntime_inference_tools.hpp>
+#include <map>
+#include <string>
 #include <vector>
 
 namespace
@@ -381,4 +383,57 @@ TEST_CASE("CInferenceManager_ORT_enforces_accelerator_only_node_placement", "[in
     REQUIRE_NOTHROW(manager.LoadModel(model_path, options));
     REQUIRE(ReadFloatOutput(manager.Infer({input.AsView()}).front()) ==
             std::vector<float>{0.25F, 0.75F});
+}
+
+TEST_CASE("ORT TensorRT provider builds its engine once with a cache directory", "[inference][ort]")
+{
+    using CManager = infer::onnxruntime::CInferenceManager_ORT;
+    if (!CManager::IsExecutionTargetAvailable(infer::EExecutionTarget::tensorrt))
+    {
+        SKIP("The ONNX Runtime TensorRT provider is required to build and cache an engine");
+    }
+
+    const fs::path cache_directory =
+        fs::temp_directory_path() /
+        ("ptaf-ort-trt-cache-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    infer::SRuntimeConfig runtime;
+    runtime.AddExecutionTarget(infer::EExecutionTarget::tensorrt);
+    runtime.AddExecutionTarget(infer::EExecutionTarget::cuda);
+    runtime.AddExecutionTarget(infer::EExecutionTarget::cpu);
+    runtime.SetAllowFallback(false);
+    runtime.SetDeviceId(0);
+    runtime.SetOrtTensorRtEngineCachePath(cache_directory.string());
+
+    const auto run_new_session = [&]()
+    {
+        infer::CInferenceManager manager;
+        manager.LoadModelWithRuntimeConfig(GetOrtFixturePath().string(), runtime);
+        auto input = MakeSequentialInputBuffer(manager.GetModelMetadata().inputs.front());
+        RequireReferenceOutput(manager.Infer({input.AsView()}).front());
+    };
+    const auto list_engine_files = [&]()
+    {
+        std::map<std::string, fs::file_time_type> write_times;
+        if (fs::is_directory(cache_directory))
+        {
+            for (const fs::directory_entry& entry : fs::directory_iterator(cache_directory))
+            {
+                if (entry.path().extension() == ".engine")
+                {
+                    write_times[entry.path().filename().string()] = entry.last_write_time();
+                }
+            }
+        }
+        return write_times;
+    };
+
+    run_new_session();
+    const auto built_engines = list_engine_files();
+    REQUIRE_FALSE(built_engines.empty());
+
+    run_new_session();
+    REQUIRE(list_engine_files() == built_engines);
+
+    fs::remove_all(cache_directory);
 }

@@ -186,6 +186,12 @@ namespace ptafdeploy::inference::onnxruntime
                 {
                     OrtTensorRTProviderOptions tensorrt_options{};
                     tensorrt_options.device_id = options.device_id;
+                    if (!options.ort_tensorrt_engine_cache_path.empty())
+                    {
+                        tensorrt_options.trt_engine_cache_enable = 1;
+                        tensorrt_options.trt_engine_cache_path =
+                            options.ort_tensorrt_engine_cache_path.c_str();
+                    }
                     session_options.AppendExecutionProvider_TensorRT(tensorrt_options);
                     applied_providers.push_back("tensorrt");
                     continue;

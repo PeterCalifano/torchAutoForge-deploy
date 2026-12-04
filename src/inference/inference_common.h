@@ -234,6 +234,8 @@ namespace ptafdeploy::inference
         int tensorrt_optimization_profile_index{0};
         /** @brief Byte limit for one native buffer request; zero means no limit. */
         std::uint64_t max_allocation_bytes{0};
+        /** @brief ORT TensorRT engine cache directory. An empty path disables caching. */
+        std::string ort_tensorrt_engine_cache_path{};
     };
 
     /**
@@ -256,6 +258,8 @@ namespace ptafdeploy::inference
         int tensorrt_optimization_profile_index{0};
         /** @brief Byte limit for one native buffer request; zero means no limit. */
         std::uint64_t max_allocation_bytes{0};
+        /** @copydoc SInferenceOptions::ort_tensorrt_engine_cache_path */
+        std::string ort_tensorrt_engine_cache_path{};
 
         [[nodiscard]] EInferenceBackend GetBackend() const noexcept
         {
@@ -369,6 +373,21 @@ namespace ptafdeploy::inference
         void SetMaxAllocationBytes(const std::uint64_t value) noexcept
         {
             max_allocation_bytes = value;
+        }
+
+        /** @brief Return the ORT TensorRT engine cache directory. */
+        [[nodiscard]] std::string GetOrtTensorRtEngineCachePath() const
+        {
+            return ort_tensorrt_engine_cache_path;
+        }
+
+        /**
+         * @brief Set the ORT TensorRT engine cache directory.
+         * @param value Absolute path, path relative to the working directory, or empty.
+         */
+        void SetOrtTensorRtEngineCachePath(std::string value)
+        {
+            ort_tensorrt_engine_cache_path = std::move(value);
         }
 
         /** @brief Clear explicit target priority so the backend applies its default. */

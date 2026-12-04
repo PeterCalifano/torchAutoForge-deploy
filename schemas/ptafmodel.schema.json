@@ -103,6 +103,11 @@
       "minimum": 0,
       "maximum": 18446744073709551615,
       "description": "Byte limit for one native buffer request; 0 means no limit. It does not bound total model memory."
+    },
+    "ort_tensorrt_engine_cache_path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "ONNX Runtime TensorRT engine cache directory (manifest-relative)."
     }
   }
 }

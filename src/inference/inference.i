@@ -133,6 +133,8 @@ class SRuntimeConfig
     void SetTensorRtOptimizationProfileIndex(int value);
     uint64_t GetMaxAllocationBytes() const;
     void SetMaxAllocationBytes(uint64_t value);
+    string GetOrtTensorRtEngineCachePath() const;
+    void SetOrtTensorRtEngineCachePath(string value);
     void ClearExecutionTargetPriority();
     void AddExecutionTarget(ptafdeploy::inference::EExecutionTarget target);
     void UseCpuOnly();

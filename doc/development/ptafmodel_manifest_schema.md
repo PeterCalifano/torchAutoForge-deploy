@@ -24,6 +24,10 @@ Preprocessing and postprocessing default to `caller_supplied_tensors` and
 `raw_model_outputs`. These labels describe an adapter contract; validation does
 not execute or verify the corresponding algorithms.
 
+`ort_tensorrt_engine_cache_path` enables engine caching for the ONNX Runtime
+TensorRT provider. A relative path is resolved against the manifest directory.
+Use a separate cache for each model, GPU and runtime version combination.
+
 Booleans must be JSON booleans. Execution-target priorities are nonempty arrays
 of distinct `cpu`, `cuda`, or `tensorrt` strings. Numeric runtime settings are
 non-negative integers representable by the native runtime API. Backend/artifact

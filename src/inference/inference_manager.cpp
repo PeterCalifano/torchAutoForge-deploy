@@ -40,6 +40,7 @@ namespace ptafdeploy::inference
             options.tensorrt_optimization_profile_index =
                 runtime_config.tensorrt_optimization_profile_index;
             options.max_allocation_bytes = runtime_config.max_allocation_bytes;
+            options.ort_tensorrt_engine_cache_path = runtime_config.ort_tensorrt_engine_cache_path;
             return options;
         }
 
