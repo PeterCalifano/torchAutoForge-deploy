@@ -196,10 +196,13 @@ namespace ptafdeploy::inference
             return storage.size();
         }
 
-        [[nodiscard]] STensorView AsView() const noexcept
+        /** @brief Borrow storage that must stay alive and unchanged while the view is used. */
+        [[nodiscard]] STensorView AsView() const&
         {
             return STensorView{descriptor, data(), bytes()};
         }
+
+        STensorView AsView() const&& = delete;
     };
 
     /** @brief Full backend metadata for a loaded model. */
@@ -1009,6 +1012,7 @@ namespace ptafdeploy::inference
      * @return View valid while `tensor` values are unchanged.
      */
     [[nodiscard]] STensorView MakeTensorView(const SFloatTensor &tensor);
+    STensorView MakeTensorView(const SFloatTensor&& tensor) = delete;
 
     /**
      * @brief Copy a float tensor into an owned float32 tensor.

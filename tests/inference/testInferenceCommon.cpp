@@ -21,7 +21,27 @@
 #include <numeric>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
+
+namespace
+{
+    namespace infer = ptafdeploy::inference;
+
+    template <typename T>
+    concept CanBorrowTensorBuffer = requires(T&& tensor) { std::forward<T>(tensor).AsView(); };
+
+    template <typename T>
+    concept CanBorrowFloatTensor =
+        requires(T&& tensor) { infer::MakeTensorView(std::forward<T>(tensor)); };
+
+    static_assert(CanBorrowTensorBuffer<const infer::STensorBuffer&>);
+    static_assert(!CanBorrowTensorBuffer<infer::STensorBuffer>);
+    static_assert(!CanBorrowTensorBuffer<const infer::STensorBuffer>);
+    static_assert(CanBorrowFloatTensor<const infer::SFloatTensor&>);
+    static_assert(!CanBorrowFloatTensor<infer::SFloatTensor>);
+    static_assert(!CanBorrowFloatTensor<const infer::SFloatTensor>);
+} // namespace
 
 #if defined(PTAFDEPLOY_ENABLE_TENSORRT)
 #include <cuda_runtime_api.h>
