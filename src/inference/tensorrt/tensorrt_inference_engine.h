@@ -29,6 +29,9 @@ namespace ptafdeploy::inference::tensorrt
      * selection. DLA, dynamic-output allocators, and engine-build precision
      * policy are not part of the qualified contract. Current implementation
      * uses host-staged I/O with reusable CUDA buffers for concrete shapes.
+     *
+     * Load requires dense scalar LINEAR storage for every port in the selected
+     * profile. Device bindings support empty tensors.
      */
     class CInferenceManager_TensorRT_Engine
     {

@@ -374,6 +374,14 @@ trtexec --onnx=tests/matlab/testSamples/tracedSampleModel.onnx \
 export PTAFDEPLOY_TENSORRT_TEST_ENGINE=$PWD/tracedSampleModel_dynamic.engine
 ```
 
+Build the TensorRT fixtures for the empty-tensor and packed-layout tests.
+
+```bash
+python3 tests/inference/test_data/make_tensorrt_runtime_fixtures.py \
+  --output-dir ~/scratch/ptaf-trt-fixtures
+export PTAFDEPLOY_TENSORRT_RUNTIME_FIXTURES=~/scratch/ptaf-trt-fixtures
+```
+
 ## Architecture
 
 ```text
@@ -489,8 +497,9 @@ Open items:
 
 - Python/MATLAB APIs above the facade are minimal.
 - The TensorRT backend supports host-staged dense tensor IO and runtime
-  optimization-profile selection. Dynamic-output allocators and DLA are not
-  qualified. Precision is set when the engine is built.
+  optimization-profile selection. Load requires dense scalar LINEAR storage in
+  the selected profile. Dynamic-output allocators and DLA are not qualified.
+  Precision is set when the engine is built.
 - NMS and alternate detector policies are pending.
 - Jetson hardware validation is pending.
 

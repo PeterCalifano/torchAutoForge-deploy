@@ -170,9 +170,12 @@ namespace ptafdeploy::inference::tensorrt
                 return *this;
             }
 
-            /** @brief Grow the buffer to `bytes`, refusing growth above a non-zero limit. */
-            void EnsureCapacity(const size_t bytes, const std::uint64_t max_allocation_bytes)
+            /** @brief Grow the buffer as needed, refusing growth above a non-zero limit. */
+            void EnsureCapacity(const size_t requested_bytes,
+                                const std::uint64_t max_allocation_bytes)
             {
+                // TensorRT requires a device address even for an empty tensor.
+                const size_t bytes = std::max(requested_bytes, size_t{1});
                 if (bytes <= capacity_bytes_)
                 {
                     return;
@@ -187,12 +190,8 @@ namespace ptafdeploy::inference::tensorrt
                     capacity_bytes_ = 0;
                 }
 
-                if (bytes > 0U)
-                {
-                    CCudaStream::Check(cudaMalloc(&data_, bytes),
-                                       "allocate TensorRT device buffer");
-                    capacity_bytes_ = bytes;
-                }
+                CCudaStream::Check(cudaMalloc(&data_, bytes), "allocate TensorRT device buffer");
+                capacity_bytes_ = bytes;
             }
 
             [[nodiscard]] void* Data() const noexcept
@@ -577,30 +576,36 @@ namespace ptafdeploy::inference::tensorrt
         ApplyTensorRtRuntimeOptions(replacement_options, *replacement_state->engine,
                                     *replacement_state->context, replacement_state->stream->Get());
 
-        const int32_t num_io_tensors = replacement_state->engine->getNbIOTensors();
+        const auto& engine = *(replacement_state->engine);
+        const int32_t profile_index = replacement_options.tensorrt_optimization_profile_index;
+        const int32_t num_io_tensors = engine.getNbIOTensors();
         for (int32_t i = 0; i < num_io_tensors; ++i)
         {
-            const char* tensor_name_ptr = replacement_state->engine->getIOTensorName(i);
+            const char* tensor_name_ptr = engine.getIOTensorName(i);
             if (tensor_name_ptr == nullptr)
             {
                 throw std::runtime_error("TensorRT engine returned a null IO tensor name.");
             }
 
             const std::string tensor_name{tensor_name_ptr};
-            const nvinfer1::TensorIOMode io_mode =
-                replacement_state->engine->getTensorIOMode(tensor_name.c_str());
-            const bool requires_host_address =
-                RequiresHostAddress(*replacement_state->engine, tensor_name);
+            if (engine.getTensorFormat(tensor_name_ptr, profile_index) !=
+                nvinfer1::TensorFormat::kLINEAR)
+            {
+                throw std::runtime_error("TensorRT requires dense LINEAR storage for tensor '" +
+                                         tensor_name + "'.");
+            }
+
+            const nvinfer1::TensorIOMode io_mode = engine.getTensorIOMode(tensor_name_ptr);
+            const bool requires_host_address = RequiresHostAddress(engine, tensor_name);
             if (io_mode == nvinfer1::TensorIOMode::kINPUT)
             {
-                replacement_metadata.inputs.push_back(
-                    ExtractTensorDescriptor(*replacement_state->engine, tensor_name));
+                replacement_metadata.inputs.push_back(ExtractTensorDescriptor(engine, tensor_name));
                 replacement_state->input_bindings.emplace_back(requires_host_address);
             }
             else if (io_mode == nvinfer1::TensorIOMode::kOUTPUT)
             {
                 replacement_metadata.outputs.push_back(
-                    ExtractTensorDescriptor(*replacement_state->engine, tensor_name));
+                    ExtractTensorDescriptor(engine, tensor_name));
                 replacement_state->output_bindings.emplace_back(requires_host_address);
             }
         }

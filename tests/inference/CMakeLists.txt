@@ -5,6 +5,10 @@ if(NOT ENABLE_ORT)
   list(APPEND EXCLUDED_LIST
     testCInferenceManager_ORT testFeatureMatchingOnnx testFilmCentroidingOnnx testReloadSafety)
 endif()
+if(NOT ENABLE_TENSORRT)
+  # This source loads generated engines through the standalone TensorRT backend.
+  list(APPEND EXCLUDED_LIST testCInferenceManager_TensorRT)
+endif()
 
 add_tests(${project_name}
   EXCLUDED_LIST TESTS_LIST
