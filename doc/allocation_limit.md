@@ -29,6 +29,8 @@ The limit applies to:
   size is known;
 - for standalone TensorRT: the serialized engine file, the execution-context memory
   the engine reports, and growth of the device buffers that stage inputs and outputs.
+  For data-dependent outputs, TensorRT can request more device bytes than the
+  returned tensor needs. The NonZero test engine requests space for its upper bound.
 
 It bounds each request, not the total memory of the process, the model or the vendor
 runtime. It does not observe how much memory the host has available, so several

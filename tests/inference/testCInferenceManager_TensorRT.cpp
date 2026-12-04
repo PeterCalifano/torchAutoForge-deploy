@@ -9,11 +9,13 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <inference/tensorrt/tensorrt_inference_engine.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace
@@ -67,6 +69,63 @@ namespace
         const auto values = infer::GetTensorValues<float>(outputs.front());
         REQUIRE(std::vector<float>(values.begin(), values.end()) == expected);
     }
+
+    const std::vector<float> kFewNonZero{0.0F, -2.0F, 0.0F, 3.0F, 0.0F, -4.0F, 0.0F, 0.0F};
+
+    /** @brief Build the single view of the nonzero engine. */
+    [[nodiscard]] std::vector<infer::STensorView>
+    MakeNonZeroInputs(const std::span<const float> values)
+    {
+        return {{{"values",
+                  infer::ETensorElementType::float32,
+                  {static_cast<int64_t>(values.size())},
+                  infer::EMemoryLocation::host},
+                 values.data(),
+                 values.size_bytes()}};
+    }
+
+    [[nodiscard]] const infer::STensorBuffer&
+    FindOutput(const std::vector<infer::STensorBuffer>& outputs, const std::string& name)
+    {
+        const auto output = std::find_if(outputs.begin(), outputs.end(),
+                                         [&](const infer::STensorBuffer& candidate)
+                                         { return candidate.descriptor.name == name; });
+        REQUIRE(output != outputs.end());
+        return *output;
+    }
+
+    /**
+     * @brief Check one index output of the nonzero engine.
+     * @details The engine views its input as one row, so each value it finds has row index 0
+     *          and its position as column index. The output holds all row indices, then all
+     *          column indices.
+     */
+    void RequireIndices(const std::vector<infer::STensorBuffer>& outputs, const std::string& name,
+                        const std::vector<int32_t>& positions)
+    {
+        const infer::STensorBuffer& output = FindOutput(outputs, name);
+        REQUIRE(output.descriptor.shape ==
+                std::vector<int64_t>{2, static_cast<int64_t>(positions.size())});
+        std::vector<int32_t> expected(positions.size(), 0);
+        expected.insert(expected.end(), positions.begin(), positions.end());
+        const std::span<const int32_t> indices = infer::GetTensorValues<int32_t>(output);
+        REQUIRE(std::vector<int32_t>(indices.begin(), indices.end()) == expected);
+    }
+
+    /** @brief Run the nonzero engine and check its two index outputs and the input copy. */
+    void RequireNonZero(const CBackend& backend, const std::vector<float>& values,
+                        const std::vector<int32_t>& nonzero_positions,
+                        const std::vector<int32_t>& negative_positions)
+    {
+        const auto outputs = backend.Infer(MakeNonZeroInputs(values));
+        REQUIRE(outputs.size() == 3U);
+        RequireIndices(outputs, "indices", nonzero_positions);
+        RequireIndices(outputs, "negative_indices", negative_positions);
+        const infer::STensorBuffer& echo = FindOutput(outputs, "echo");
+        REQUIRE(echo.descriptor.shape == std::vector<int64_t>{static_cast<int64_t>(values.size())});
+        const std::span<const float> echoed = infer::GetTensorValues<float>(echo);
+        REQUIRE(std::vector<float>(echoed.begin(), echoed.end()) == values);
+    }
 } // namespace
 
 TEST_CASE("TensorRT runs empty tensors before and between non-empty calls", "[inference][tensorrt]")
@@ -88,4 +147,41 @@ TEST_CASE("TensorRT refuses a packed input and keeps the loaded engine", "[infer
     REQUIRE_THROWS_WITH(backend.LoadModel(packed_path, options),
                         ContainsSubstring("dense LINEAR storage") && ContainsSubstring("'value'"));
     RequireSum(backend, kLeft, kRight, kSum);
+}
+
+TEST_CASE("TensorRT returns data-dependent outputs of zero, few and many elements",
+          "[inference][tensorrt]")
+{
+    const CBackend backend(FixturePath("nonzero.engine"), MakeOptions(0));
+    const std::vector<float> zeros(8, 0.0F);
+    std::vector<float> many{1, -1, 1, -1, 1, -1, 1, -1};
+    many.resize(128, 0.0F);
+
+    RequireNonZero(backend, zeros, {}, {});
+    const auto few_outputs = backend.Infer(MakeNonZeroInputs(kFewNonZero));
+    RequireNonZero(backend, many, {0, 1, 2, 3, 4, 5, 6, 7}, {1, 3, 5, 7});
+
+    // Check the saved results while the current outputs still contain different indices.
+    RequireIndices(few_outputs, "indices", {1, 3, 5});
+    RequireIndices(few_outputs, "negative_indices", {1, 5});
+    RequireNonZero(backend, kFewNonZero, {1, 3, 5}, {1, 5});
+    RequireNonZero(backend, zeros, {}, {});
+}
+
+TEST_CASE("TensorRT stays usable after the allocation limit refuses an output",
+          "[inference][tensorrt]")
+{
+    // 16384 input values take 65536 bytes and their index pairs 131072 bytes.
+    const std::vector<float> all_nonzero(16384, 1.0F);
+    infer::SInferenceOptions options = MakeOptions(0);
+
+    // This limit admits the input but not the index output TensorRT requests while it runs.
+    options.max_allocation_bytes = 100000;
+    const CBackend output_limited(FixturePath("nonzero.engine"), options);
+    RequireNonZero(output_limited, kFewNonZero, {1, 3, 5}, {1, 5});
+    REQUIRE_THROWS_WITH(
+        output_limited.Infer(MakeNonZeroInputs(all_nonzero)),
+        "Native allocation refused for TensorRT device buffer: requested_bytes=131072, "
+        "max_allocation_bytes=100000");
+    RequireNonZero(output_limited, kFewNonZero, {1, 3, 5}, {1, 5});
 }

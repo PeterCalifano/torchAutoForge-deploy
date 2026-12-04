@@ -8,6 +8,7 @@
 #include <inference/inference_build_info.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <fstream>
 #include <iostream>
@@ -15,6 +16,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <utils/logging/CLogger.h>
 
 #if defined(PTAFDEPLOY_ENABLE_TENSORRT)
@@ -199,6 +201,11 @@ namespace ptafdeploy::inference::tensorrt
                 return data_;
             }
 
+            [[nodiscard]] size_t CapacityBytes() const noexcept
+            {
+                return capacity_bytes_;
+            }
+
           private:
             void* data_{nullptr};
             size_t capacity_bytes_{0};
@@ -337,14 +344,91 @@ namespace ptafdeploy::inference::tensorrt
             return engine.getTensorLocation(tensor_name.c_str()) == nvinfer1::TensorLocation::kHOST;
         }
 
-        /**
-         * @brief Per-engine record of one IO tensor, read once at load and reused across calls:
-         *        where TensorRT expects its memory and the device buffer that stages it.
-         */
+        /** @brief Own the device storage and callback state of one data-dependent output. */
+        class COutputAllocator final : public nvinfer1::IOutputAllocator
+        {
+          public:
+            COutputAllocator(const int device_id, const std::uint64_t max_allocation_bytes)
+                : device_id_(device_id), max_allocation_bytes_(max_allocation_bytes)
+            {
+            }
+
+            void beginCall() noexcept
+            {
+                shape_.nbDims = -1;
+                failure_ = nullptr;
+            }
+
+            void* reallocateOutputAsync(const char* /*tensor_name*/, void* /*current_memory*/,
+                                        const uint64_t size, const uint64_t alignment,
+                                        cudaStream_t /*stream*/) noexcept override
+            {
+                try
+                {
+                    // The callback may run on another thread, where the CUDA device can differ.
+                    const CCudaDeviceScope device_scope(device_id_);
+                    buffer_.EnsureCapacity(static_cast<size_t>(size), max_allocation_bytes_);
+                    void* const address = buffer_.Data();
+                    if (alignment > 1U &&
+                        reinterpret_cast<std::uintptr_t>(address) % alignment != 0U)
+                    {
+                        throw std::runtime_error("Misaligned TensorRT output buffer.");
+                    }
+                    return address;
+                }
+                catch (...)
+                {
+                    failure_ = std::current_exception();
+                    return nullptr;
+                }
+            }
+
+            void notifyShape(const char* /*tensor_name*/,
+                             const nvinfer1::Dims& dims) noexcept override
+            {
+                shape_ = dims;
+            }
+
+            void rethrowFailure() const
+            {
+                if (failure_ != nullptr)
+                {
+                    std::rethrow_exception(failure_);
+                }
+            }
+
+            [[nodiscard]] STensorBuffer makeResult(STensorDescriptor descriptor) const
+            {
+                descriptor.shape = ConvertDims(shape_);
+                auto result = MakeOwnedTensorBuffer(descriptor, max_allocation_bytes_);
+                if (result.bytes() > buffer_.CapacityBytes())
+                {
+                    throw std::runtime_error("TensorRT output buffer too small: " +
+                                             descriptor.name);
+                }
+                return result;
+            }
+
+            [[nodiscard]] const void* data() const noexcept
+            {
+                return buffer_.Data();
+            }
+
+          private:
+            int device_id_;
+            std::uint64_t max_allocation_bytes_;
+            CDeviceBuffer buffer_{};
+            nvinfer1::Dims shape_{-1, {}};
+            std::exception_ptr failure_{};
+        };
+
+        /** @brief Per-engine storage for one IO tensor, reused across calls. */
         struct STensorBinding
         {
             bool host_location{false}; // Fixed per engine: getTensorLocation() == kHOST.
             CDeviceBuffer device_buffer{};
+            // The context keeps the allocator's address across calls.
+            std::unique_ptr<COutputAllocator> output_allocator{};
         };
 
         [[nodiscard]] ptafdeploy::inference::STensorDescriptor
@@ -436,15 +520,14 @@ namespace ptafdeploy::inference::tensorrt
 
         ~STensorRtState()
         {
-            // Destroy device allocations, TensorRT objects, and the stream on their owning
-            // device. The stream is idle (Infer() drains it on every exit) and is destroyed
-            // last so it outlives the context that enqueued work on it.
+            // Destroy these resources on their owning device. The context holds addresses
+            // owned by the bindings and may use the stream until the context is destroyed.
             int previous_device = device_id;
             cudaGetDevice(&previous_device);
             cudaSetDevice(device_id);
+            context.reset();
             output_bindings.clear();
             input_bindings.clear();
-            context.reset();
             engine.reset();
             runtime.reset();
             stream.reset();
@@ -707,19 +790,39 @@ namespace ptafdeploy::inference::tensorrt
         outputs.reserve(metadata_.outputs.size());
         for (size_t i = 0; i < metadata_.outputs.size(); ++i)
         {
+            STensorBinding& binding = state_->output_bindings[i];
+            if (binding.output_allocator)
+            {
+                binding.output_allocator->beginCall();
+                outputs.emplace_back();
+                continue;
+            }
+
             ptafdeploy::inference::STensorDescriptor descriptor = metadata_.outputs[i];
             descriptor.shape =
                 ConvertDims(state_->context->getTensorShape(descriptor.name.c_str()));
             descriptor.location = ptafdeploy::inference::EMemoryLocation::host;
             if (ptafdeploy::inference::HasDynamicShape(descriptor.shape))
             {
-                throw std::runtime_error("TensorRT output shape is unresolved for tensor: " +
-                                         descriptor.name);
+                if (binding.host_location)
+                {
+                    throw std::runtime_error("TensorRT output shape is unresolved for tensor: " +
+                                             descriptor.name);
+                }
+                auto allocator = std::make_unique<COutputAllocator>(options_.device_id,
+                                                                    options_.max_allocation_bytes);
+                if (!state_->context->setOutputAllocator(descriptor.name.c_str(), allocator.get()))
+                {
+                    throw std::runtime_error("TensorRT rejected the output allocator for tensor: " +
+                                             descriptor.name);
+                }
+                binding.output_allocator = std::move(allocator);
+                outputs.emplace_back();
+                continue;
             }
 
             outputs.push_back(ptafdeploy::inference::MakeOwnedTensorBuffer(
                 descriptor, options_.max_allocation_bytes));
-            STensorBinding& binding = state_->output_bindings[i];
             void* tensor_address = outputs.back().data();
             if (!binding.host_location)
             {
@@ -737,15 +840,29 @@ namespace ptafdeploy::inference::tensorrt
 
         if (!state_->context->enqueueV3(stream))
         {
+            for (const STensorBinding& binding : state_->output_bindings)
+            {
+                if (binding.output_allocator != nullptr)
+                {
+                    binding.output_allocator->rethrowFailure();
+                }
+            }
             throw std::runtime_error("TensorRT enqueueV3 failed.");
         }
 
         for (size_t i = 0; i < outputs.size(); ++i)
         {
             const STensorBinding& binding = state_->output_bindings[i];
+            const void* device_data = binding.device_buffer.Data();
+            if (binding.output_allocator != nullptr)
+            {
+                outputs[i] = binding.output_allocator->makeResult(metadata_.outputs[i]);
+                device_data = binding.output_allocator->data();
+            }
+
             if (!binding.host_location && outputs[i].bytes() > 0U)
             {
-                CCudaStream::Check(cudaMemcpyAsync(outputs[i].data(), binding.device_buffer.Data(),
+                CCudaStream::Check(cudaMemcpyAsync(outputs[i].data(), device_data,
                                                    outputs[i].bytes(), cudaMemcpyDeviceToHost,
                                                    stream),
                                    "copy TensorRT output to host");

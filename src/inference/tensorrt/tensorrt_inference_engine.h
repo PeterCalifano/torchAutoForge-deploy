@@ -26,9 +26,9 @@ namespace ptafdeploy::inference::tensorrt
      * support; ORT provider selection remains inside the ORT backend.
      *
      * Runtime options cover CUDA device id and TensorRT optimization-profile
-     * selection. DLA, dynamic-output allocators, and engine-build precision
-     * policy are not part of the qualified contract. Current implementation
-     * uses host-staged I/O with reusable CUDA buffers for concrete shapes.
+     * selection. DLA and engine-build precision policy are outside the qualified
+     * contract. Host-staged I/O uses reusable CUDA buffers. Device outputs whose
+     * shape depends on input values are returned with their per-call shape.
      *
      * Load requires dense scalar LINEAR storage for every port in the selected
      * profile. Device bindings support empty tensors.
