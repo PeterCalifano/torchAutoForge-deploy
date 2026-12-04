@@ -4,13 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <iostream>
+#include <cstdio>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <tclap/CmdLine.h>
 #include <tclap/UnlabeledMultiArg.h>
 #include <utils/inference_output/inference_output.h>
+#include <utils/logging/CLogger.h>
 #include <utils/metrics/metrics.h>
 
 namespace
@@ -78,6 +79,21 @@ namespace
             result.emplace_back(value);
         return result;
     }
+
+    void WriteNewSummaryFile(const std::filesystem::path& path, const std::string& summary)
+    {
+        const std::string destination = path.string();
+        std::FILE* const file = std::fopen(destination.c_str(), "wbx");
+        if (file == nullptr)
+        {
+            throw std::runtime_error("Cannot create new file: " + destination);
+        }
+        const bool written = std::fwrite(summary.data(), 1, summary.size(), file) == summary.size();
+        if (std::fclose(file) != 0 || !written)
+        {
+            throw std::runtime_error("Cannot write new file: " + destination);
+        }
+    }
 } // namespace
 
 /** @brief Write summaries without overwriting results; return 2 for incomplete input reports. */
@@ -107,15 +123,13 @@ int main(int argc, char** argv)
         TCLAP::UnlabeledMultiArg<std::string> report_paths_option(
             "reports", "Version-one inference reports", true, "paths", command_line);
 
-        // Reject invalid options and collisions before reading reports or creating files.
+        // Reject invalid options before reading reports or creating files.
         command_line.parse(argc, argv);
         if (discard_count_option.getValue() < 0)
             throw std::invalid_argument("--discard must be nonnegative");
 
         namespace filesystem = std::filesystem;
         const filesystem::path summary_path = output_path_option.getValue();
-        if (filesystem::exists(summary_path) || filesystem::is_symlink(summary_path))
-            throw std::invalid_argument("Summary destination exists");
 
         // Coordinate semantics are declared explicitly; matching never assumes a model role.
         std::vector<std::pair<std::string, ptafdeploy::inference::SPoint2D>> references;
@@ -225,16 +239,13 @@ int main(int argc, char** argv)
         }
 
         // Validate every report before creating the destination.
-        const auto serialized_summary = inference_output::Serialize(SJsonValue::Object{
+        auto serialized_summary = inference_output::Serialize(SJsonValue::Object{
             {"schema_version", 1}, {"complete", complete}, {"reports", std::move(run_summaries)}});
+        serialized_summary.push_back('\n');
         if (!summary_path.parent_path().empty())
             filesystem::create_directories(summary_path.parent_path());
 
-        std::ofstream summary_stream;
-        summary_stream.exceptions(std::ios::badbit | std::ios::failbit);
-        summary_stream.open(summary_path, std::ios::binary);
-        summary_stream << serialized_summary << '\n';
-        summary_stream.close();
+        WriteNewSummaryFile(summary_path, serialized_summary);
         return complete ? 0 : 2;
     }
     catch (const TCLAP::ExitException& error)
@@ -243,7 +254,7 @@ int main(int argc, char** argv)
     }
     catch (const std::exception& error)
     {
-        std::cerr << error.what() << '\n';
+        ptafdeploy::logging::CLogger("evaluate_inference").error(error.what());
         return 1;
     }
 }

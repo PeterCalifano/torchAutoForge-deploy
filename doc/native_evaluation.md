@@ -91,8 +91,9 @@ coordinates use float precision, and accumulated metrics use double precision.
 No additional point representation is defined. Report reading retains
 JSON records in memory, but does not load images.
 
-Output files must not exist, including dangling symlinks. Concurrent writers are
-unsupported. Invalid inputs return exit code 1. Incomplete reports produce a
+The evaluator validates all reports before creating the summary exclusively.
+An existing destination is preserved. Errors return exit code 1 and a write
+failure can leave a partial file. Incomplete reports produce a
 summary marked incomplete and exit code 2; they are ineligible for comparison.
 Fewer than six frames with the default discard count produce null latency
 statistics. Complete reports return zero even when no latency samples remain;
