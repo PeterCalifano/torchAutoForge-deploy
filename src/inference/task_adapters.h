@@ -81,10 +81,10 @@ namespace ptafdeploy::inference
      * @param height Image height.
      * @param width Image width.
      * @param channels Channel count.
-     * @param scale Multiplicative value scale.
+     * @param scale Finite multiplicative value scale.
      * @param swap_rb Swap channels zero and two when true.
      * @return Owned float tensor with shape `[1,C,H,W]`.
-     * @throws std::invalid_argument If dimensions, channel policy, or cardinality is invalid.
+     * @throws std::invalid_argument If dimensions, channel policy, cardinality or scale is invalid.
      * @throws std::overflow_error If the image cardinality overflows `size_t`.
      */
     [[nodiscard]] SFloatTensor MakeNchwFloatTensorFromHwcFloat(const std::string& tensor_name,
@@ -108,6 +108,9 @@ namespace ptafdeploy::inference
          */
         [[nodiscard]] size_t CheckHwcImageLayout(size_t height, size_t width, size_t channels,
                                                  bool swap_rb);
+
+        /** @brief Reject invalid image scales before narrowing to float32. */
+        [[nodiscard]] float CheckHwcImageScale(double scale);
 
         /**
          * @brief Write HWC samples from a non-owning accessor into caller-owned NCHW storage.
@@ -171,11 +174,11 @@ namespace ptafdeploy::inference
      * @param height Image height.
      * @param width Image width.
      * @param channels Channel count.
-     * @param scale Multiplicative value scale.
+     * @param scale Multiplicative value scale, finite and within the float32 range.
      * @param swap_rb Swap channels zero and two when true.
      * @param value_at Source accessor invoked once per output value.
      * @return Owned float tensor with shape `[1,C,H,W]`.
-     * @throws std::invalid_argument If dimensions or channel policy is invalid.
+     * @throws std::invalid_argument If dimensions, channel policy or scale is invalid.
      * @throws std::overflow_error If the image cardinality overflows `size_t`.
      */
     template <typename TValueAt>
@@ -183,12 +186,13 @@ namespace ptafdeploy::inference
                  std::convertible_to<std::invoke_result_t<TValueAt, size_t>, float>
     [[nodiscard]] SFloatTensor
     MakeNchwFloatTensorFromHwcAccessor(const std::string& tensor_name, const size_t height,
-                                       const size_t width, const size_t channels, const float scale,
-                                       const bool swap_rb, TValueAt&& value_at)
+                                       const size_t width, const size_t channels,
+                                       const double scale, const bool swap_rb, TValueAt&& value_at)
     {
+        const float checked_scale = detail::CheckHwcImageScale(scale);
         std::vector<float> nchw_values(
             detail::CheckHwcImageLayout(height, width, channels, swap_rb));
-        detail::WriteNchwFloatValuesFromHwcAccessor(height, width, channels, scale, swap_rb,
+        detail::WriteNchwFloatValuesFromHwcAccessor(height, width, channels, checked_scale, swap_rb,
                                                     std::forward<TValueAt>(value_at), nchw_values);
 
         return SFloatTensor{tensor_name,
@@ -218,7 +222,7 @@ namespace ptafdeploy::inference
     /**
      * @brief Decode unit-agnostic feature points from a dense float tensor.
      * @param output Concrete tensor whose configured axis contains row attributes.
-     * @param schema Attribute-axis and coordinate/score column mapping.
+     * @param schema Attribute-axis and distinct coordinate/score columns.
      * @return Feature rows in tensor traversal order; absent scores default to one.
      * @throws std::exception If shape, cardinality, schema, or values are invalid.
      */

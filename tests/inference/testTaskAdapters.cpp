@@ -87,6 +87,20 @@ TEST_CASE("task_adapters_prepare_nchw_image_tensors", "[inference][task_adapters
     REQUIRE(tensor.values == std::vector<float>{1.5F, 3.0F, 1.0F, 2.5F, 0.5F, 2.0F});
     REQUIRE_THROWS_WITH(infer::MakeNchwFloatTensorFromHwcFloat("bad", {1.0F}, 1, 1, 3, 1.0F, false),
                         ContainsSubstring("HWC image value count"));
+    REQUIRE_THROWS_WITH(infer::MakeNchwFloatTensorFromHwcFloat(
+                            "bad", {1.0F}, 1, 1, 1, std::numeric_limits<float>::quiet_NaN(), false),
+                        ContainsSubstring("Image scale must be finite"));
+}
+
+TEST_CASE("wrapper_adapters_reject_a_scale_above_float32_range",
+          "[inference][task_adapters][wrapper]")
+{
+    Eigen::VectorXd pixel(1);
+    pixel << 1.0;
+    // This double exceeds the float32 maximum and rounding can hide the difference.
+    REQUIRE_THROWS_WITH(
+        infer::MakeNchwFloatTensorFromHwcVector("image", pixel, 1, 1, 1, 3.4028235e38, false),
+        ContainsSubstring("Image scale must be finite and representable"));
 }
 
 TEST_CASE("task_adapters_convert_typed_hwc_images_to_nchw_float32", "[inference][task_adapters]")
@@ -280,6 +294,20 @@ TEST_CASE("task_adapters_validate_feature_row_contracts", "[inference][task_adap
     REQUIRE_THROWS_WITH(
         infer::DecodeFeatureRows(infer::SFloatTensor{"bad", {1, 2}, {1.0F, 2.0F}}, schema),
         ContainsSubstring("schema index"));
+
+    const infer::SFloatTensor output{"features", {1, 3}, {1.0F, 2.0F, 3.0F}};
+    schema.x_index = 0;
+    schema.y_index = 0;
+    schema.score_index = -1;
+    REQUIRE_THROWS_WITH(infer::DecodeFeatureRows(output, schema),
+                        ContainsSubstring("Feature schema fields must not overlap"));
+    schema.y_index = 1;
+    schema.score_index = 1;
+    REQUIRE_THROWS_WITH(infer::DecodeFeatureRows(output, schema),
+                        ContainsSubstring("Feature schema fields must not overlap"));
+    schema.score_index = 0;
+    REQUIRE_THROWS_WITH(infer::DecodeFeatureRows(output, schema),
+                        ContainsSubstring("Feature schema fields must not overlap"));
 }
 
 TEST_CASE("task_adapters_decode_center_size_detections", "[inference][task_adapters]")
@@ -338,9 +366,33 @@ TEST_CASE("task_adapters_decode_corner_detections_without_objectness", "[inferen
     REQUIRE(detections[0].classification.class_id == 0);
 }
 
+TEST_CASE("task_adapters_limit_stable_channel_first_detections", "[inference][task_adapters]")
+{
+    const infer::SDetectionRowSchema schema{.attribute_axis = 1,
+                                            .box_encoding =
+                                                infer::EBoundingBoxEncoding::center_xywh,
+                                            .box_coordinate_0_index = 0,
+                                            .box_coordinate_1_index = 1,
+                                            .box_coordinate_2_index = 2,
+                                            .box_coordinate_3_index = 3,
+                                            .objectness_index = -1,
+                                            .first_class_score_index = 4,
+                                            .class_score_count = 1};
+    const infer::SFloatTensor output{"detections",
+                                     {1, 5, 3},
+                                     {4.0F, 8.0F, 12.0F, 4.0F, 4.0F, 4.0F, 2.0F, 2.0F, 2.0F, 2.0F,
+                                      2.0F, 2.0F, 0.75F, 0.9F, 0.9F}};
+    const auto detections = infer::DecodeDetectionRows(output, schema, 0.5F, 2U);
+    REQUIRE(detections.size() == 2U);
+    REQUIRE_THAT(detections[0].bounds.center.x, WithinULP(8.0F, 0));
+    REQUIRE_THAT(detections[1].bounds.center.x, WithinULP(12.0F, 0));
+}
+
 TEST_CASE("task_adapters_validate_detection_contracts", "[inference][task_adapters]")
 {
     infer::SDetectionRowSchema schema;
+    schema.attribute_axis = -1;
+    schema.box_encoding = infer::EBoundingBoxEncoding::center_xywh;
     schema.box_coordinate_0_index = 0;
     schema.box_coordinate_1_index = 1;
     schema.box_coordinate_2_index = 2;

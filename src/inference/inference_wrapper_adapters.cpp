@@ -270,7 +270,7 @@ namespace ptafdeploy::inference
         }
 
         return MakeNchwFloatTensorFromHwcAccessor(
-            tensor_name, height, width, channels, static_cast<float>(scale), swap_rb,
+            tensor_name, height, width, channels, scale, swap_rb,
             [&](const size_t index) { return hwc_values(static_cast<Eigen::Index>(index)); });
     }
 

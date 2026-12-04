@@ -270,10 +270,10 @@ namespace ptafdeploy::inference
      * @param height Image height.
      * @param width Image width.
      * @param channels Image channel count.
-     * @param scale Multiplicative normalization scale.
+     * @param scale Multiplicative normalization scale, finite and within the float32 range.
      * @param swap_rb Whether to exchange channels zero and two.
      * @return Owned float32 tensor shaped `[1,C,H,W]`.
-     * @throws std::invalid_argument If the flattened image cardinality is invalid.
+     * @throws std::invalid_argument If the flattened image cardinality or scale is invalid.
      * @throws std::overflow_error If the image cardinality overflows size_t.
      */
     [[nodiscard]] SFloatTensor MakeNchwFloatTensorFromHwcVector(const std::string& tensor_name,

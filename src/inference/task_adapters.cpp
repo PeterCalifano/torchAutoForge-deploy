@@ -249,6 +249,17 @@ namespace ptafdeploy::inference
                 CheckedMultiply(height, width, "Image pixel count overflows size_t.");
             return CheckedMultiply(pixel_count, channels, "Image value count overflows size_t.");
         }
+
+        float CheckHwcImageScale(const double scale)
+        {
+            if (!std::isfinite(scale) ||
+                std::abs(scale) > static_cast<double>(std::numeric_limits<float>::max()))
+            {
+                throw std::invalid_argument(
+                    "Image scale must be finite and representable as float32.");
+            }
+            return static_cast<float>(scale);
+        }
     } // namespace detail
 
     namespace
@@ -297,19 +308,13 @@ namespace ptafdeploy::inference
         {
             throw std::invalid_argument("HWC image tensor must have shape [H,W] or [H,W,C].");
         }
-        constexpr double kFloatMax = static_cast<double>(std::numeric_limits<float>::max());
-        if (!std::isfinite(scale) || std::abs(scale) > kFloatMax)
-        {
-            throw std::invalid_argument("Image scale must be finite and representable as float32.");
-        }
-
-        const float scale_f = static_cast<float>(scale);
+        const float scale_f = detail::CheckHwcImageScale(scale);
         switch (hwc_tensor.descriptor.dtype)
         {
         case ETensorElementType::uint8:
             // One bound for the largest sample replaces a check per pixel.
             if (std::abs(scale) * static_cast<double>(std::numeric_limits<uint8_t>::max()) >
-                kFloatMax)
+                static_cast<double>(std::numeric_limits<float>::max()))
             {
                 throw std::invalid_argument("Scaled uint8 image samples must fit float32.");
             }
@@ -334,9 +339,18 @@ namespace ptafdeploy::inference
         {
             throw std::invalid_argument("Feature score index must be -1 or non-negative.");
         }
+
+        bool fields_overlap = schema.x_index == schema.y_index;
         if (schema.score_index >= 0)
         {
-            ValidateSchemaIndex(static_cast<size_t>(schema.score_index), layout.attribute_count);
+            const size_t score_index = static_cast<size_t>(schema.score_index);
+            ValidateSchemaIndex(score_index, layout.attribute_count);
+            fields_overlap =
+                fields_overlap || score_index == schema.x_index || score_index == schema.y_index;
+        }
+        if (fields_overlap)
+        {
+            throw std::invalid_argument("Feature schema fields must not overlap.");
         }
 
         std::vector<SFeature2D> features;
