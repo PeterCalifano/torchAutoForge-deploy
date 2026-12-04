@@ -521,7 +521,7 @@ namespace
      * @param single_input_shape_override Optional concrete shape for a single-input model.
      * @return Owned typed tensors in model input order.
      * @throws std::invalid_argument If an override is supplied for a multi-input model.
-     * @throws std::runtime_error If an input dtype name is not a known element type.
+     * @throws std::runtime_error If an input dtype is unknown or its buffer exceeds the limit.
      * @throws std::overflow_error If a resolved tensor byte count exceeds host capacity.
      */
     [[nodiscard]] std::vector<infer::STensorBuffer>
@@ -542,7 +542,8 @@ namespace
                 infer::STensorDescriptor{.name = input_info.name,
                                          .dtype = ParseTensorElementType(input_info),
                                          .shape = std::move(shapes[input_index]),
-                                         .location = infer::EMemoryLocation::host}));
+                                         .location = infer::EMemoryLocation::host},
+                contract.runtime.max_allocation_bytes));
         }
 
         return inputs;
