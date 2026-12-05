@@ -384,6 +384,26 @@ if(ENABLE_TESTS
       LABELS "python;pytest"
       SKIP_RETURN_CODE 5
       TIMEOUT 120)
+
+    execute_process(COMMAND ${_python_build_info_executable} -B -c "import numpy, PIL, pytest"
+      RESULT_VARIABLE _centroiding_python_imports ERROR_QUIET)
+    if(_centroiding_python_imports EQUAL 0)
+      if(NOT ENABLE_ORT)
+        set(_centroiding_filter -k "selection_and_collision or frame_paths")
+      elseif(NOT ENABLE_TENSORRT OR NOT EXISTS "$ENV{PTAFDEPLOY_TENSORRT_TEST_ENGINE}")
+        set(_centroiding_filter -k "not raw_engine")
+      endif()
+      add_test(NAME ${LIB_NAMESPACE}_python_centroiding_sequence
+        COMMAND ${CMAKE_COMMAND} -E env
+          "PYTHONPATH=${PROJECT_BINARY_DIR}/python:$ENV{PYTHONPATH}"
+          "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+          "PYTHONDONTWRITEBYTECODE=1"
+          "PTAFDEPLOY_TENSORRT_TEST_ENGINE=$ENV{PTAFDEPLOY_TENSORRT_TEST_ENGINE}"
+          ${_python_build_info_executable} -m pytest -q -p no:cacheprovider ${_centroiding_filter}
+          "${PROJECT_SOURCE_DIR}/examples/centroiding_models/test/test_centroiding_sequence.py")
+      set_tests_properties(${LIB_NAMESPACE}_python_centroiding_sequence PROPERTIES
+        LABELS "python;pytest" TIMEOUT 120)
+    endif()
   endif()
 endif()
 

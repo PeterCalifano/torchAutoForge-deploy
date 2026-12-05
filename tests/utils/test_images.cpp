@@ -7,8 +7,10 @@
 #include <limits>
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
+#include <utils/filesystem.h>
 #include <utils/images/images.h>
 namespace images = ptafdeploy::utils::images;
+namespace utils = ptafdeploy::utils;
 
 TEST_CASE("Image markers preserve other pixels and caller coordinates", "[utils][images]")
 {
@@ -33,9 +35,9 @@ TEST_CASE("Image operations use explicit interpolation and natural ordering", "[
     const auto resized = images::Resize(source, {6, 4}, cv::INTER_NEAREST);
     REQUIRE(resized.size() == cv::Size(6, 4));
     REQUIRE(resized.at<uint8_t>(3, 5) == 42);
-    REQUIRE(images::NaturalLess("frame2.png", "frame10.png"));
-    REQUIRE(images::NaturalLess("frame02.png", "frame2.png"));
-    REQUIRE(images::NaturalLess("f99999999999999999999", "f100000000000000000000"));
+    REQUIRE(utils::IsPathBeforeInNaturalOrder("frame2.png", "frame10.png"));
+    REQUIRE(utils::IsPathBeforeInNaturalOrder("frame02.png", "frame2.png"));
+    REQUIRE(utils::IsPathBeforeInNaturalOrder("f99999999999999999999", "f100000000000000000000"));
 }
 
 TEST_CASE("PNG round trips preserve supported sample depths and channels", "[utils][images]")

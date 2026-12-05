@@ -1,5 +1,5 @@
 /** @file images.cpp
- * @brief OpenCV image utilities and natural filename ordering.
+ * @brief OpenCV image utilities.
  */
 #include "images.h"
 #include <algorithm>
@@ -13,75 +13,6 @@
 namespace ptafdeploy::utils::images
 {
     namespace fs = std::filesystem;
-    bool NaturalLess(const std::string& a, const std::string& b)
-    {
-        size_t i = 0, j = 0;
-        auto digit = [](char c) { return c >= '0' && c <= '9'; };
-        while (i < a.size() && j < b.size())
-        {
-            if (digit(a[i]) && digit(b[j]))
-            {
-                size_t ae = i, be = j;
-                while (ae < a.size() && digit(a[ae]))
-                    ++ae;
-                while (be < b.size() && digit(b[be]))
-                    ++be;
-                while (i < ae && a[i] == '0')
-                    ++i;
-                while (j < be && b[j] == '0')
-                    ++j;
-                if (ae - i != be - j)
-                    return ae - i < be - j;
-                const int comparison = a.compare(i, ae - i, b, j, be - j);
-                if (comparison != 0)
-                    return comparison < 0;
-                i = ae;
-                j = be;
-            }
-            else
-            {
-                if (a[i] != b[j])
-                    return static_cast<unsigned char>(a[i]) < static_cast<unsigned char>(b[j]);
-                ++i;
-                ++j;
-            }
-        }
-        if (i != a.size() || j != b.size())
-            return i == a.size();
-        return a < b;
-    }
-
-    /**
-     * @brief Select regular image files once; reject absent or empty inputs.
-     * @param input One image or a non-recursive image directory.
-     * @return Ordered source paths; no image pixels are retained.
-     * @throws std::invalid_argument For absent inputs or empty selections.
-     * @throws fs::filesystem_error If directory inspection fails.
-     */
-    std::vector<fs::path> SelectFrames(const fs::path& input)
-    {
-        if (fs::is_regular_file(input))
-            return {input};
-        if (!fs::is_directory(input))
-            throw std::invalid_argument("Missing input: " + input.string());
-        std::vector<fs::path> frames;
-        for (const auto& entry : fs::directory_iterator(input))
-        {
-            auto ext = entry.path().extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) {
-                return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : char(c);
-            });
-            if (entry.is_regular_file() && (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
-                                            ext == ".bmp" || ext == ".tif" || ext == ".tiff"))
-                frames.push_back(entry.path());
-        }
-        std::sort(frames.begin(), frames.end(), [](const auto& a, const auto& b) {
-            return NaturalLess(a.filename().string(), b.filename().string());
-        });
-        if (frames.empty())
-            throw std::invalid_argument("No supported images: " + input.string());
-        return frames;
-    }
 
     cv::Mat Decode(const fs::path& source, int flags)
     {

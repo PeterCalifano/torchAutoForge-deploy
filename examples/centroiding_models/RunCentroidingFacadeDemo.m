@@ -48,7 +48,7 @@ arguments (Output)
 end
 
 % Select the complete input sequence before creating output directories.
-cFrames = SelectFrames_(strImagePath);
+cFrames = SelectFramePaths_(strImagePath);
 if stOptions.bOverlays && stOptions.strOutputPath == ""
     error("ptafdeploy:CentroidingDemo:Options", "Overlays require strOutputPath.");
 end
@@ -342,7 +342,7 @@ stPoint = struct("x", vPosition(1), "y", vPosition(2));
 end
 
 % Image selection policy: no model or report ownership.
-function cFrames = SelectFrames_(strInput)
+function cFrames = SelectFramePaths_(strInput)
 % Fix the supported input sequence before any output is created.
 arguments (Input)
     strInput (1, 1) string
@@ -394,7 +394,8 @@ cSorted = cell(size(cNames));
 iLeft = 1;
 iRight = 1;
 for iOutput = 1:numel(cNames)
-    if iRight > numel(cRight) || (iLeft <= numel(cLeft) && NaturalLess_(cLeft{iLeft}, cRight{iRight}))
+    if iRight > numel(cRight) || ...
+            (iLeft <= numel(cLeft) && IsBeforeInNaturalOrder_(cLeft{iLeft}, cRight{iRight}))
         cSorted{iOutput} = cLeft{iLeft};
         iLeft = iLeft + 1;
     else
@@ -404,7 +405,7 @@ for iOutput = 1:numel(cNames)
 end
 end
 
-function bLess = NaturalLess_(strLeft, strRight)
+function bIsBefore = IsBeforeInNaturalOrder_(strLeft, strRight)
 % UTF-8 byte ordering agrees with Unicode code-point order for valid filenames.
 arguments (Input)
     strLeft (1, :) char
@@ -412,7 +413,7 @@ arguments (Input)
 end
 
 arguments (Output)
-    bLess (1, 1) logical
+    bIsBefore (1, 1) logical
 end
 vLeft = unicode2native(strLeft, 'UTF-8');
 vRight = unicode2native(strRight, 'UTF-8');
@@ -435,19 +436,19 @@ while iLeft <= numel(vLeft) && iRight <= numel(vRight)
             iRight = iRight + 1;
         end
         if iEndLeft-iLeft ~= iEndRight-iRight
-            bLess = iEndLeft - iLeft < iEndRight - iRight;
+            bIsBefore = iEndLeft - iLeft < iEndRight - iRight;
             return;
         end
         vDifference = find(vLeft(iLeft:iEndLeft-1) ~= vRight(iRight:iEndRight-1), 1);
         if ~isempty(vDifference)
-            bLess = vLeft(iLeft+vDifference-1) < vRight(iRight+vDifference-1);
+            bIsBefore = vLeft(iLeft+vDifference-1) < vRight(iRight+vDifference-1);
             return;
         end
         iLeft = iEndLeft;
         iRight = iEndRight;
     else
         if vLeft(iLeft) ~= vRight(iRight)
-            bLess = vLeft(iLeft) < vRight(iRight);
+            bIsBefore = vLeft(iLeft) < vRight(iRight);
             return;
         end
         iLeft = iLeft + 1;
@@ -455,14 +456,14 @@ while iLeft <= numel(vLeft) && iRight <= numel(vRight)
     end
 end
 if iLeft <= numel(vLeft) || iRight <= numel(vRight)
-    bLess = iLeft > numel(vLeft);
+    bIsBefore = iLeft > numel(vLeft);
     return;
 end
 iDifference = find(vLeft(1:min(end,numel(vRight))) ~= vRight(1:min(end,numel(vLeft))), 1);
 if isempty(iDifference)
-    bLess = numel(vLeft) < numel(vRight);
+    bIsBefore = numel(vLeft) < numel(vRight);
 else
-    bLess = vLeft(iDifference) < vRight(iDifference);
+    bIsBefore = vLeft(iDifference) < vRight(iDifference);
 end
 end
 

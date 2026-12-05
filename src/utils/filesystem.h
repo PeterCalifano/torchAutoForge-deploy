@@ -1,7 +1,7 @@
 /**
  * @file filesystem.h
  * @author PeterC (petercalifano.gs@gmail.com)
- * @brief File-path validation and non-overwriting copy/link operations.
+ * @brief File-path validation, frame selection and non-overwriting copy/link operations.
  * @version 0.1
  * @date 2025-07-20
  */
@@ -14,10 +14,25 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace ptafdeploy::utils
 {
     namespace fs = std::filesystem;
+
+    /** @brief Order two paths by their UTF-8 text, with digit runs compared as numbers.
+     * @return True when @p left sorts before @p right; equal orders fall back to lexical order.
+     */
+    [[nodiscard]] bool IsPathBeforeInNaturalOrder(const fs::path& left, const fs::path& right);
+
+    /** @brief Select one regular file or supported images nonrecursively in natural order.
+     * @param input Source file or directory. An explicit file may have any extension.
+     * @return Ordered paths. Directory selection accepts PNG, JPEG, BMP and TIFF extensions
+     * case-insensitively.
+     * @throws std::invalid_argument For an absent input or a directory without supported images.
+     * @throws fs::filesystem_error If filesystem inspection fails.
+     */
+    [[nodiscard]] std::vector<fs::path> SelectFramePaths(const fs::path& input);
 
     /** @brief Create independent file copies or absolute symbolic links. */
     enum class EFileCreationMode

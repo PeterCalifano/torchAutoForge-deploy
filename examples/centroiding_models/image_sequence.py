@@ -1,37 +1,16 @@
 """Image selection and annotation for Python demo applications."""
 
 from __future__ import annotations
-from functools import cmp_to_key
+
 from pathlib import Path
-import re
+
+import autoforge_deploy as ptaf
 import numpy as np
 from PIL import Image
 
 
-def natural_compare(a: str, b: str) -> int:
-    """Compare filenames by ASCII digit value, then original spelling for ties.
-
-    Args:
-        a: First Unicode filename.
-        b: Second Unicode filename.
-
-    Returns:
-        Negative, zero, or positive for the documented total ordering."""
-    left, right = re.findall(r"[0-9]+|[^0-9]", a), re.findall(r"[0-9]+|[^0-9]", b)
-    for x, y in zip(left, right):
-        if x[0] in "0123456789" and y[0] in "0123456789":
-            x, y = x.lstrip("0"), y.lstrip("0")
-            if len(x) != len(y):
-                return -1 if len(x) < len(y) else 1
-        if x != y:
-            return -1 if x < y else 1
-    if len(left) != len(right):
-        return -1 if len(left) < len(right) else 1
-    return (a > b) - (a < b)
-
-
 def select_frames(path: Path) -> list[Path]:
-    """Select supported regular images without descending into subdirectories.
+    """Select images directly or from a dataset root's ``images/`` directory.
 
     Args:
         path: Image or directory supplied by the caller.
@@ -42,17 +21,19 @@ def select_frames(path: Path) -> list[Path]:
     Raises:
         FileNotFoundError: If the input is absent.
         ValueError: If a directory contains no supported images.
-        OSError: If filesystem inspection fails."""
-    if path.is_file():
-        return [path]
-    if not path.is_dir():
+        OSError: If filesystem inspection fails.
+        RuntimeError: If the native selector cannot read the directory.
+    """
+    if not path.is_file() and not path.is_dir():
         raise FileNotFoundError(f"Missing input: {path}")
-    extensions = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
-    frames = [p for p in path.iterdir() if p.is_file() and p.suffix.lower() in extensions]
-    frames.sort(key=cmp_to_key(lambda a, b: natural_compare(a.name, b.name)))
-    if not frames:
-        raise ValueError(f"No supported images: {path}")
-    return frames
+    try:
+        frames = ptaf.CSelectedFramePaths(str(path))
+    except ValueError:
+        nested = path / "images"
+        if not nested.is_dir():
+            raise
+        frames = ptaf.CSelectedFramePaths(str(nested))
+    return [Path(frames.get(index)) for index in range(frames.size())]
 
 
 def save_overlay(source: Path, destination: Path, x: float, y: float) -> None:
@@ -66,7 +47,8 @@ def save_overlay(source: Path, destination: Path, x: float, y: float) -> None:
 
     Raises:
         ValueError: If image samples cannot be preserved in the supported PNG modes.
-        OSError: If image decoding or writing fails."""
+        OSError: If image decoding or writing fails.
+    """
     with Image.open(source) as image:
         # Preserve high-bit-depth grayscale samples and RGB/RGBA appearance.
         if image.mode in ("I", "I;16", "I;16B"):

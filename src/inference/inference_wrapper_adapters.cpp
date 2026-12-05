@@ -5,6 +5,8 @@
 
 #include "inference_wrapper_adapters.h"
 
+#include <utils/filesystem.h>
+
 #include <cmath>
 #include <limits>
 #include <span>
@@ -319,6 +321,25 @@ namespace ptafdeploy::inference
         }
 
         return matrix;
+    }
+
+    CSelectedFramePaths::CSelectedFramePaths(const std::string& input)
+        : paths_(utils::SelectFramePaths(input))
+    {
+    }
+
+    size_t CSelectedFramePaths::size() const noexcept
+    {
+        return paths_.size();
+    }
+
+    std::string CSelectedFramePaths::get(const size_t index) const
+    {
+        if (index >= paths_.size())
+        {
+            throw std::invalid_argument("Selected frame index is out of range");
+        }
+        return paths_[index].string();
     }
 
     Eigen::VectorXd GetInputShapeVector(const std::shared_ptr<CInferenceManager>& manager,

@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <fstream>
 #include <rapidjson/document.h>
-#include <utils/images/images.h>
+#include <utils/filesystem.h>
 
 #include <inference/model_facade.h>
 
@@ -30,7 +30,7 @@ namespace
     namespace fs = std::filesystem;
     namespace infer = ptafdeploy::inference;
     namespace out = ptafdeploy::utils::inference_output;
-    namespace images = ptafdeploy::utils::images;
+    namespace utils = ptafdeploy::utils;
 
     /** @brief Return the optional external plain ONNX path without taking ownership. */
     [[nodiscard]] fs::path GetOptionalModelPath()
@@ -152,10 +152,10 @@ TEST_CASE("centroiding_runs_external_onnx_on_bright_ellipse",
 TEST_CASE("centroiding_orders_natural_filenames_with_lexical_ties", "[example][centroiding]")
 {
     std::vector<std::string> names{"frame10.png", "frame2.png", "frame02.png", "Frame2.png"};
-    std::sort(names.begin(), names.end(), images::NaturalLess);
+    std::sort(names.begin(), names.end(), utils::IsPathBeforeInNaturalOrder);
     REQUIRE(names ==
             std::vector<std::string>{"Frame2.png", "frame02.png", "frame2.png", "frame10.png"});
-    REQUIRE(images::NaturalLess("f999999999999999999999", "f1000000000000000000000"));
+    REQUIRE(utils::IsPathBeforeInNaturalOrder("f999999999999999999999", "f1000000000000000000000"));
 }
 
 TEST_CASE("centroiding_preserves_outside_predictions_in_json", "[example][centroiding]")
@@ -190,13 +190,13 @@ TEST_CASE("centroiding_selects_frames_and_preserves_incomplete_reports", "[examp
             fs::remove_all(path, ignored);
         }
     } cleanup{root};
-    REQUIRE_THROWS_AS(images::SelectFrames(root), std::invalid_argument);
+    REQUIRE_THROWS_AS(utils::SelectFramePaths(root), std::invalid_argument);
     for (const auto* name : {"frame10.png", "frame2.PNG", "frame02.png"})
         REQUIRE(cv::imwrite((root / name).string(), cv::Mat(32, 32, CV_8UC1, cv::Scalar(80))));
     fs::create_directory(root / "nested");
     REQUIRE(
         cv::imwrite((root / "nested/frame1.png").string(), cv::Mat(2, 2, CV_8UC1, cv::Scalar(0))));
-    const auto frames = images::SelectFrames(root);
+    const auto frames = utils::SelectFramePaths(root);
     REQUIRE(frames.size() == 3);
     // Extension case participates in the natural key before the spelling tie-breaker.
     REQUIRE(frames[0].filename() == "frame2.PNG");
@@ -224,7 +224,7 @@ TEST_CASE("centroiding_selects_frames_and_preserves_incomplete_reports", "[examp
     REQUIRE(document["frames"].Size() == 1);
     REQUIRE_THROWS_AS(out::PrepareOutput(destination, root), std::invalid_argument);
     REQUIRE_THROWS_AS(out::PrepareOutput(root, root), std::invalid_argument);
-    REQUIRE(images::SelectFrames(root).size() == 3);
+    REQUIRE(utils::SelectFramePaths(root).size() == 3);
     demo::SaveOverlay(frames[0], destination / "overlay.png", result);
     const auto overlay = cv::imread((destination / "overlay.png").string());
     REQUIRE(overlay.size() == cv::Size(32, 32));

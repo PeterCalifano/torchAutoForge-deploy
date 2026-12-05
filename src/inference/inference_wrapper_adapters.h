@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -306,6 +307,27 @@ namespace ptafdeploy::inference
                                                             const SDetectionRowSchema& schema,
                                                             double score_threshold,
                                                             size_t max_detections);
+
+    /** @brief Own a snapshot of selected frame paths for wrapper access. */
+    class CSelectedFramePaths
+    {
+      public:
+        /** @brief Select paths with utils::SelectFramePaths.
+         * @param input File or directory as UTF-8 text.
+         */
+        explicit CSelectedFramePaths(const std::string& input);
+
+        /** @brief Return the number of selected paths. */
+        [[nodiscard]] size_t size() const noexcept;
+
+        /** @brief Return one selected path as UTF-8 text by zero-based index.
+         * @throws std::invalid_argument If the index is outside the snapshot.
+         */
+        [[nodiscard]] std::string get(size_t index) const;
+
+      private:
+        std::vector<std::filesystem::path> paths_;
+    };
 
     /**
      * @brief Shared-pointer overload of GetInputShapeVector().

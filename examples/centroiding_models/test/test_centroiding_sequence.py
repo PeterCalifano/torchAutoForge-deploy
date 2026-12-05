@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -19,17 +20,22 @@ from centroiding_metadata import metadata
 
 def test_selection_and_collision(tmp_path: Path) -> None:
     """Order filenames naturally and exclude nested outputs from the fixed selection."""
-    source = tmp_path / "input"
+    source = tmp_path / "images"
     source.mkdir()
     for name in ["frame10.PNG", "frame2.png", "frame02.png"]:
         Image.new("L", (8, 6)).save(source / name)
     (source / "nested").mkdir()
     Image.new("L", (8, 6)).save(source / "nested" / "frame1.png")
-    assert [p.name for p in images.select_frames(source)] == [
+    assert [p.name for p in images.select_frames(tmp_path)] == [
         "frame02.png",
         "frame2.png",
         "frame10.PNG",
     ]
+    direct = tmp_path / "direct.JPG"
+    direct.touch()
+    assert images.select_frames(tmp_path) == images.select_frames(direct) == [direct]
+    with pytest.raises(FileNotFoundError, match="Missing input:"):
+        images.select_frames(source / "absent")
     output = source / "results"
     reports.prepare_output(output, source)
     (output / "existing.txt").write_text("keep")
@@ -37,6 +43,15 @@ def test_selection_and_collision(tmp_path: Path) -> None:
         reports.prepare_output(output, source)
     with pytest.raises(ValueError):
         reports.prepare_output(source, source)
+
+
+def test_frame_paths_reject_past_end(tmp_path: Path) -> None:
+    """Reject the first index outside a single-file selection."""
+    first = tmp_path / "frame2.png"
+    first.touch()
+    paths = demo.ptaf.CSelectedFramePaths(str(first))
+    with pytest.raises(ValueError, match="Selected frame index is out of range"):
+        paths.get(1)
 
 
 def test_partial_report(tmp_path: Path) -> None:
@@ -79,8 +94,10 @@ def test_single_load_and_partial_decode_failure(
     class FakeModel:
         """Expose only the facade calls needed by the sequence loop."""
 
-        def InferSingleFloatTensor(self, tensor: demo.ptaf.SFloatTensor) -> demo.ptaf.SFloatTensor:
+        def infer(self, _tensor: demo.ptaf.SFloatTensor) -> demo.ptaf.SFloatTensor:
             return demo.ptaf.SFloatTensor("prediction", [1, 2], [0.5, 0.5])
+
+        InferSingleFloatTensor = infer
 
     def load_model(options: demo.DemoOptions) -> FakeModel:
         loads.append(True)
@@ -109,14 +126,14 @@ def test_single_load_and_partial_decode_failure(
     assert data["frames"][0]["centroid"]["image_pixels"] == {"x": 4.0, "y": 3.0}
 
 
-@pytest.mark.parametrize("use_manifest", [False, True])
 @pytest.mark.parametrize(
-    "target,device", [("manifest", None), ("manifest", 1), ("cpu", None), ("cpu", 1)]
+    ("use_manifest", "target", "device"),
+    [(True, "manifest", None), (True, "manifest", 1), (True, "cpu", None), (False, "cpu", 1)],
 )
 def test_runtime_selection(
     tmp_path: Path, use_manifest: bool, target: str, device: int | None
 ) -> None:
-    """Device-only selection preserves policy; explicit targets intentionally reset it."""
+    """Merge CLI overrides into the loaded model's runtime policy."""
     model_path = (
         Path(__file__).resolve().parents[3] / "tests/matlab/testSamples/tracedSampleModel.onnx"
     )
@@ -128,12 +145,13 @@ def test_runtime_selection(
                     "schema_version": 1,
                     "artifact_path": str(model_path),
                     "task": "centroiding",
-                    "execution_target_priority": ["cpu"],
+                    "execution_target_priority": ["cpu", "cuda"],
                     "device_id": 7,
                     "intra_op_num_threads": 2,
                     "inter_op_num_threads": 3,
                     "allow_fallback": True,
                     "log_id": "centroiding_manifest_policy",
+                    "max_allocation_bytes": 1048576,
                 }
             )
         )
@@ -143,17 +161,26 @@ def test_runtime_selection(
     if device is not None:
         arguments += ["--device", str(device)]
 
-    runtime = demo.load_model(demo.parse_arguments(arguments)).GetContract().runtime
-    expected_device = 7 if use_manifest and target == "manifest" else 0
-    assert runtime.GetDeviceId() == (device if device is not None else expected_device)
-    if use_manifest and target == "manifest":
+    contract = demo.load_model(demo.parse_arguments(arguments)).GetContract()
+    runtime = contract.runtime
+    assert runtime.GetDeviceId() == (device if device is not None else 7)
+    assert runtime.GetAllowFallback() is (target == "manifest")
+    serialized = json.loads(demo.ptaf.SerializeModelContractJson(contract))
+    expected_priority = ["cpu", "cuda"] if target == "manifest" else ["cpu"]
+    assert serialized["runtime"]["execution_target_priority"] == expected_priority
+    if use_manifest:
         assert runtime.GetIntraOpNumThreads() == 2
         assert runtime.GetInterOpNumThreads() == 3
         assert runtime.GetLogId() == "centroiding_manifest_policy"
-        assert runtime.GetAllowFallback()
-    if target == "cpu":
-        defaults = demo.ptaf.SRuntimeConfig()
-        assert runtime.GetIntraOpNumThreads() == defaults.GetIntraOpNumThreads()
-        assert runtime.GetInterOpNumThreads() == defaults.GetInterOpNumThreads()
-        assert runtime.GetLogId() == defaults.GetLogId()
-        assert not runtime.GetAllowFallback()
+        assert runtime.GetMaxAllocationBytes() == 1048576
+
+
+def test_raw_engine_dispatch(tmp_path: Path) -> None:
+    """Load a target-built engine and check its backend and fallback policy."""
+    engine_path = tmp_path / "model.engine"
+    engine_path.write_bytes(Path(os.environ["PTAFDEPLOY_TENSORRT_TEST_ENGINE"]).read_bytes())
+    options = demo.parse_arguments([str(engine_path), "unused", "--target=tensorrt", "--device=0"])
+    model = demo.load_model(options)
+    contract = json.loads(demo.ptaf.SerializeModelContractJson(model.GetContract()))
+    assert contract["backend_detail"].startswith("backend=tensorrt_engine;")
+    assert contract["runtime"]["allow_fallback"] is False

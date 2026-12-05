@@ -50,11 +50,10 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> DemoOptions:
     Returns:
         Validated demo options.
     """
-
     parser = argparse.ArgumentParser(
         description=(
-            "Run an image or directory through a centroiding manifest or raw ONNX "
-            "using the generated autoforge_deploy wrapper."
+            "Run an image, image directory, or dataset root through a centroiding manifest "
+            "or raw ONNX or TensorRT artifact using the generated autoforge_deploy wrapper."
         )
     )
     parser.add_argument("model_path", type=Path)
@@ -63,9 +62,9 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> DemoOptions:
     parser.add_argument("--overlays", action="store_true")
     parser.add_argument(
         "--target",
-        choices=("manifest", "cpu", "cuda"),
+        choices=("manifest", "cpu", "cuda", "tensorrt"),
         default="manifest",
-        help="Use configured runtime settings or force one execution target.",
+        help="Keep the configured policy or request CPU, CUDA, or TensorRT priority.",
     )
     parser.add_argument("--device", type=int, default=None, dest="device_id")
     parsed = parser.parse_args(arguments)
@@ -86,7 +85,7 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> DemoOptions:
 
 
 def make_runtime(options: DemoOptions) -> ptaf.SRuntimeConfig:
-    """Replace policy for a target override, or change only an explicit device.
+    """Apply target and device overrides to the configured runtime.
 
     Args:
         options: Validated target and device selection.
@@ -94,26 +93,30 @@ def make_runtime(options: DemoOptions) -> ptaf.SRuntimeConfig:
     Returns:
         Backend-neutral runtime configuration.
     """
-
-    # A target override intentionally replaces policy; a device-only override does not.
     runtime = (
         ptaf.ReadPtafModelRuntimeConfig(str(options.model_path))
-        if options.target == "manifest" and options.model_path.suffix.lower() == ".ptafmodel"
+        if options.model_path.suffix.lower() == ".ptafmodel"
         else ptaf.SRuntimeConfig()
     )
     if options.device_id is not None:
         runtime.SetDeviceId(options.device_id)
 
     if options.target != "manifest":
+        execution_target = ptaf.EExecutionTarget
+        priorities = {
+            "cpu": (execution_target.cpu,),
+            "cuda": (execution_target.cuda,),
+            "tensorrt": (execution_target.tensorrt, execution_target.cuda, execution_target.cpu),
+        }
         runtime.ClearExecutionTargetPriority()
-        target = ptaf.EExecutionTarget.cpu if options.target == "cpu" else ptaf.EExecutionTarget.cuda
-        runtime.AddExecutionTarget(target)
+        for target in priorities[options.target]:
+            runtime.AddExecutionTarget(target)
         runtime.SetAllowFallback(False)
     return runtime
 
 
 def load_model(options: DemoOptions) -> ptaf.CModelFacade:
-    """Load a centroiding manifest or ONNX artifact.
+    """Load a centroiding manifest or raw ONNX or TensorRT artifact.
 
     Args:
         options: Validated model and runtime selection.
@@ -125,7 +128,6 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
         ValueError: If the artifact extension is unsupported.
         RuntimeError: If the loaded model contract is not image-only centroiding.
     """
-
     model = ptaf.CModelFacade()
     extension = options.model_path.suffix.lower()
     has_override = options.target != "manifest" or options.device_id is not None
@@ -135,7 +137,7 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
             model.LoadModelConfigWithRuntimeConfig(str(options.model_path), make_runtime(options))
         else:
             model.LoadModelConfig(str(options.model_path))
-    elif extension == ".onnx":
+    elif extension in (".onnx", ".engine", ".plan"):
         if has_override:
             model.LoadModelWithRoleAndRuntimeConfig(
                 str(options.model_path),
@@ -145,7 +147,7 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
         else:
             model.LoadModelWithRole(str(options.model_path), ptaf.EModelRole.centroiding)
     else:
-        raise ValueError("Expected a .ptafmodel manifest or .onnx artifact")
+        raise ValueError("Expected a .ptafmodel manifest or .onnx, .engine, or .plan artifact")
 
     if model.GetContract().role != ptaf.EModelRole.centroiding:
         raise RuntimeError("Centroiding requires task=centroiding")
@@ -169,7 +171,6 @@ def prepare_image(
     Raises:
         RuntimeError: If the input tensor contract is unsupported.
     """
-
     input_info = model.GetInputDescriptor(0)
     shape = list(input_info.shape)
     if (
@@ -219,7 +220,6 @@ def decode_centroid(
     Raises:
         RuntimeError: If the selected output contract is invalid.
     """
-
     if list(output.shape) != [1, 2]:
         raise RuntimeError("Centroiding expects output shape [1,2]")
 
@@ -261,7 +261,6 @@ def print_result(
         original_size: Decoded image ``(width, height)``.
         result: Validated centroid coordinates.
     """
-
     print(f"task={model.GetRole()}")
     print(f"backend={model.GetBackendDetail()}")
     print(f"input_name={input_tensor.name}")
@@ -286,7 +285,6 @@ def run_demo(options: DemoOptions) -> None:
     Raises:
         FileNotFoundError: If the model or image does not exist.
     """
-
     frames = images.select_frames(options.image_path)
     report = None
     if options.output_path is not None:
@@ -395,7 +393,6 @@ def main(arguments: Sequence[str] | None = None) -> int:
     Returns:
         Zero on success and one on a model, image, or runtime failure.
     """
-
     try:
         run_demo(parse_arguments(arguments))
     except (OSError, RuntimeError, ValueError, TypeError) as error:

@@ -1,26 +1,12 @@
 /** @file images.h
- * @brief Image operations and deterministic file selection, independent of model policy.
+ * @brief Image operations independent of model policy.
  */
 #pragma once
 #include <filesystem>
 #include <opencv2/core.hpp>
-#include <string>
-#include <vector>
 
 namespace ptafdeploy::utils::images
 {
-    /** @brief Compare UTF-8 filenames numerically at digit runs, lexically for ties.
-     * @param a First valid UTF-8 filename. @param b Second valid UTF-8 filename.
-     * @return Whether a precedes b in the total ordering; digit runs cannot overflow.
-     */
-    [[nodiscard]] bool NaturalLess(const std::string& a, const std::string& b);
-    /** @brief Select one regular file or supported images nonrecursively in natural order.
-     * @param input Source file or directory.
-     * @return Ordered paths without image data; PNG, JPEG, BMP, TIFF extensions are supported.
-     * @throws std::exception For missing paths, empty image directories, or filesystem errors.
-     */
-    [[nodiscard]] std::vector<std::filesystem::path> SelectFrames(
-        const std::filesystem::path& input);
     /** @brief Decode using explicit OpenCV flags.
      * @param source Image path. @param flags OpenCV imread flags selected by the caller.
      * @return Owned decoded image.

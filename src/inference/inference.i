@@ -468,5 +468,12 @@ ptafdeploy::inference::Matrix DecodeDetectionRowsMatrix(
     double score_threshold,
     size_t max_detections);
 
+class CSelectedFramePaths
+{
+    CSelectedFramePaths(string input);
+    size_t size() const;
+    string get(size_t index) const;
+};
+
 } // namespace inference
 } // namespace ptafdeploy

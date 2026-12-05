@@ -55,8 +55,7 @@ python examples/centroiding_models/run_centroiding.py model.ptafmodel frames/ \
   --output results-python/ --overlays
 ```
 
-Python retains `--target manifest|cpu|cuda` and `--device N`. With the generated
-MATLAB wrapper and Image Processing Toolbox on the MATLAB path:
+With the generated MATLAB wrapper and Image Processing Toolbox on the MATLAB path:
 
 ```matlab
 addpath('examples/centroiding_models');
@@ -74,7 +73,8 @@ own matching JSON reports using native language facilities.
 Directory selection is non-recursive and accepts regular `.png`, `.jpg`, `.jpeg`,
 `.bmp`, `.tif`, and `.tiff` files, case-insensitively. Explicit single-file inputs
 retain the corresponding decoder's supported formats. Empty selections fail.
-The selected filenames are fixed before output creation.
+The selected filenames are fixed before output creation. In Python, a dataset root with
+no directly selected images is searched in `images/`.
 
 Filenames use natural ordering: ASCII digit runs compare by numeric value without
 integer conversion, other characters compare case-sensitively by Unicode code
@@ -156,7 +156,7 @@ sequence checks, and the available real ONNX model. Native tests can use
 
 ```bash
 ctest --test-dir build-centroiding --output-on-failure
-python -m pytest examples/centroiding_models/test/test_centroiding_sequence.py
+ctest --test-dir build -R python_centroiding_sequence --output-on-failure
 ```
 
 The separate `testFilmCentroidingOnnx.cpp` regression test exercises an external
@@ -193,13 +193,17 @@ remaining campaign limits. These checks do not establish centroiding accuracy.
 
 ### Python and MATLAB runtime selection
 
-An explicit target (`--target cpu|cuda` or `strTarget`) intentionally replaces
+Python accepts raw `.onnx`, `.engine`, and `.plan` artifacts and `--device N`.
+`--target cpu|cuda|tensorrt` changes the requested priority and disables session
+fallback. `tensorrt` requests TensorRT, CUDA, and CPU in that order.
+
+An explicit MATLAB `strTarget` intentionally replaces
 the manifest runtime policy with defaults, selects that target, and disables
 fallback. Without an explicit device, this target override uses device zero.
 It does not retain manifest thread counts, profiling, or backend selection.
 
 A device-only option (`--device N` or `ui32DeviceId`) changes just the device
-in the manifest runtime, or in the runtime defaults for a raw ONNX artifact.
+in the manifest runtime, or in the runtime defaults for a raw artifact.
 Omitting both options preserves the manifest policy or raw-artifact defaults.
 MATLAB accepts an empty device value for omission and rejects nonscalar values.
 The native centroiding CLI retains its existing field-by-field merge policy.

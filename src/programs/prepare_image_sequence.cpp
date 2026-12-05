@@ -39,7 +39,8 @@ int main(int argc, char** argv)
             throw std::invalid_argument("--count must be positive");
 
         // Enumerate once; creating an output directory cannot change this input sequence.
-        const auto ordered_image_paths = images::SelectFrames(input_path_option.getValue());
+        const auto ordered_image_paths =
+            ptafdeploy::utils::SelectFramePaths(input_path_option.getValue());
         const auto selected_indices = ptafdeploy::utils::SelectEvenlySpacedIndices(
             ordered_image_paths.size(), max_frame_count_option.getValue());
         const filesystem::path output_directory = output_path_option.getValue();

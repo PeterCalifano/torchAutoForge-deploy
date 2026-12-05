@@ -11,6 +11,7 @@
 #include "centroiding_adapter.h"
 #include <chrono>
 #include <memory>
+#include <utils/filesystem.h>
 #include <utils/images/images.h>
 
 #include <inference/inference_config_parsing.h>
@@ -252,7 +253,7 @@ int main(const int argc, char** argv)
     try
     {
         const SArguments arguments = ParseArguments(argc, argv);
-        const auto frames = ptafdeploy::utils::images::SelectFrames(arguments.image_path);
+        const auto frames = ptafdeploy::utils::SelectFramePaths(arguments.image_path);
         std::unique_ptr<out::CReport> report;
         if (!arguments.output_path.empty())
         {
