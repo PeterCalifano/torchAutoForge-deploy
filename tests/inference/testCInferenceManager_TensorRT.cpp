@@ -185,3 +185,12 @@ TEST_CASE("TensorRT stays usable after the allocation limit refuses an output",
         "max_allocation_bytes=100000");
     RequireNonZero(output_limited, kFewNonZero, {1, 3, 5}, {1, 5});
 }
+
+TEST_CASE("TensorRT runs an input that fits only optimization profile 1", "[inference][tensorrt]")
+{
+    // The dense_sum profiles allow at most 8 and 16 elements.
+    const CBackend backend(FixturePath("dense_sum.engine"), MakeOptions(1));
+
+    RequireSum(backend, std::vector<float>(12, 3.0F), std::vector<float>(12, 5.0F),
+               std::vector<float>(12, 8.0F));
+}

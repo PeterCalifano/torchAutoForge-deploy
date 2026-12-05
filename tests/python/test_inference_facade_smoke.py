@@ -91,7 +91,6 @@ def verify_generic_feature_adapter() -> None:
 
 def run_smoke(paths: SmokePaths) -> None:
     """Exercise the generated manager, facade, and generic adapter bindings."""
-
     require(getattr(ptaf, "HAS_WRAPPER", False), "expected HAS_WRAPPER=True")
     require(hasattr(ptaf, "CInferenceManager"), "missing CInferenceManager wrapper")
     require(hasattr(ptaf, "CModelFacade"), "missing CModelFacade wrapper")
