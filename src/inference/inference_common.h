@@ -236,6 +236,8 @@ namespace ptafdeploy::inference
         std::uint64_t max_allocation_bytes{0};
         /** @brief ORT TensorRT engine cache directory. An empty path disables caching. */
         std::string ort_tensorrt_engine_cache_path{};
+        /** @brief Disable TF32 in ORT CUDA. False keeps the provider default. */
+        bool ort_cuda_disable_tf32{false};
     };
 
     /**
@@ -260,6 +262,8 @@ namespace ptafdeploy::inference
         std::uint64_t max_allocation_bytes{0};
         /** @copydoc SInferenceOptions::ort_tensorrt_engine_cache_path */
         std::string ort_tensorrt_engine_cache_path{};
+        /** @copydoc SInferenceOptions::ort_cuda_disable_tf32 */
+        bool ort_cuda_disable_tf32{false};
 
         [[nodiscard]] EInferenceBackend GetBackend() const noexcept
         {
@@ -388,6 +392,18 @@ namespace ptafdeploy::inference
         void SetOrtTensorRtEngineCachePath(std::string value)
         {
             ort_tensorrt_engine_cache_path = std::move(value);
+        }
+
+        /** @brief Return whether ORT CUDA TF32 is disabled. */
+        [[nodiscard]] bool GetOrtCudaDisableTf32() const noexcept
+        {
+            return ort_cuda_disable_tf32;
+        }
+
+        /** @param value True disables ORT CUDA TF32. False keeps the provider default. */
+        void SetOrtCudaDisableTf32(const bool value) noexcept
+        {
+            ort_cuda_disable_tf32 = value;
         }
 
         /** @brief Clear explicit target priority so the backend applies its default. */

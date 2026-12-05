@@ -26,3 +26,13 @@ def test_manifest_resolves_relative_cache_path(tmp_path: Path) -> None:
     runtime = ptaf.ReadPtafModelRuntimeConfig(str(path))
 
     assert Path(runtime.GetOrtTensorRtEngineCachePath()) == tmp_path.resolve() / "cache/model_a"
+
+
+def test_manifest_reads_tf32_opt_out(tmp_path: Path) -> None:
+    """Read an explicit CUDA TF32 opt-out."""
+    path = tmp_path / "model.ptafmodel"
+    write_manifest(path, {"ort_cuda_disable_tf32": True})
+
+    runtime = ptaf.ReadPtafModelRuntimeConfig(str(path))
+
+    assert runtime.GetOrtCudaDisableTf32() is True

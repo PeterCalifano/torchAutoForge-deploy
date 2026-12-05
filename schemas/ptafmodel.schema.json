@@ -108,6 +108,10 @@
       "type": "string",
       "minLength": 1,
       "description": "ONNX Runtime TensorRT engine cache directory (manifest-relative)."
+    },
+    "ort_cuda_disable_tf32": {
+      "type": "boolean",
+      "description": "Disable TF32 in the ONNX Runtime CUDA provider."
     }
   }
 }

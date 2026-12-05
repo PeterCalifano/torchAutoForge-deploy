@@ -12,6 +12,7 @@
 #include <inference/inference_build_info.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <iostream>
@@ -144,6 +145,25 @@ namespace ptafdeploy::inference::onnxruntime
                 });
         }
 
+        // The CUDA provider exposes use_tf32 through its V2 options.
+        void AppendCudaProviderWithoutTf32(Ort::SessionOptions& session_options,
+                                           const int device_id)
+        {
+            const OrtApi& api = Ort::GetApi();
+            OrtCUDAProviderOptionsV2* raw_options = nullptr;
+            Ort::ThrowOnError(api.CreateCUDAProviderOptions(&raw_options));
+            const std::unique_ptr<OrtCUDAProviderOptionsV2,
+                                  decltype(api.ReleaseCUDAProviderOptions)>
+                cuda_options(raw_options, api.ReleaseCUDAProviderOptions);
+
+            const std::string device = std::to_string(device_id);
+            const std::array<const char*, 2> keys{"device_id", "use_tf32"};
+            const std::array<const char*, 2> values{device.c_str(), "0"};
+            Ort::ThrowOnError(api.UpdateCUDAProviderOptions(cuda_options.get(), keys.data(),
+                                                            values.data(), keys.size()));
+            session_options.AppendExecutionProvider_CUDA_V2(*cuda_options);
+        }
+
         [[nodiscard]] std::vector<std::string>
         ApplyOrtProviders(Ort::SessionOptions& session_options,
                           const ptafdeploy::inference::SInferenceOptions& options,
@@ -175,9 +195,16 @@ namespace ptafdeploy::inference::onnxruntime
 
                 if (normalized_provider == "cuda")
                 {
-                    OrtCUDAProviderOptions cuda_options{};
-                    cuda_options.device_id = options.device_id;
-                    session_options.AppendExecutionProvider_CUDA(cuda_options);
+                    if (options.ort_cuda_disable_tf32)
+                    {
+                        AppendCudaProviderWithoutTf32(session_options, options.device_id);
+                    }
+                    else
+                    {
+                        OrtCUDAProviderOptions cuda_options{};
+                        cuda_options.device_id = options.device_id;
+                        session_options.AppendExecutionProvider_CUDA(cuda_options);
+                    }
                     applied_providers.push_back("cuda");
                     continue;
                 }

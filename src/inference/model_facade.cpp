@@ -216,6 +216,10 @@ namespace ptafdeploy::inference
             {
                 runtime.SetMaxAllocationBytes(document["max_allocation_bytes"].GetUint64());
             }
+            if (document.HasMember("ort_cuda_disable_tf32"))
+            {
+                runtime.SetOrtCudaDisableTf32(document["ort_cuda_disable_tf32"].GetBool());
+            }
             if (document.HasMember("ort_tensorrt_engine_cache_path"))
             {
                 runtime.SetOrtTensorRtEngineCachePath(

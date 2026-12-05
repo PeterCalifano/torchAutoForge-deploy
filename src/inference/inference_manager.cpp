@@ -41,6 +41,7 @@ namespace ptafdeploy::inference
                 runtime_config.tensorrt_optimization_profile_index;
             options.max_allocation_bytes = runtime_config.max_allocation_bytes;
             options.ort_tensorrt_engine_cache_path = runtime_config.ort_tensorrt_engine_cache_path;
+            options.ort_cuda_disable_tf32 = runtime_config.ort_cuda_disable_tf32;
             return options;
         }
 

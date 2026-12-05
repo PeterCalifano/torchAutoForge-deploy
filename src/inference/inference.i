@@ -135,6 +135,8 @@ class SRuntimeConfig
     void SetMaxAllocationBytes(uint64_t value);
     string GetOrtTensorRtEngineCachePath() const;
     void SetOrtTensorRtEngineCachePath(string value);
+    bool GetOrtCudaDisableTf32() const;
+    void SetOrtCudaDisableTf32(bool value);
     void ClearExecutionTargetPriority();
     void AddExecutionTarget(ptafdeploy::inference::EExecutionTarget target);
     void UseCpuOnly();

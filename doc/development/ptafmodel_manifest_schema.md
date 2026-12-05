@@ -28,6 +28,9 @@ not execute or verify the corresponding algorithms.
 TensorRT provider. A relative path is resolved against the manifest directory.
 Use a separate cache for each model, GPU and runtime version combination.
 
+`ort_cuda_disable_tf32: true` turns off TF32 for the ONNX Runtime CUDA provider.
+Full float32 precision can increase execution time on GPUs that support TF32.
+
 Booleans must be JSON booleans. Execution-target priorities are nonempty arrays
 of distinct `cpu`, `cuda`, or `tensorrt` strings. Numeric runtime settings are
 non-negative integers representable by the native runtime API. Backend/artifact

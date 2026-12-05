@@ -8,6 +8,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -436,4 +437,47 @@ TEST_CASE("ORT TensorRT provider builds its engine once with a cache directory",
     REQUIRE(list_engine_files() == built_engines);
 
     fs::remove_all(cache_directory);
+}
+
+TEST_CASE("ORT CUDA provider keeps the full float32 mantissa with TF32 turned off",
+          "[inference][ort]")
+{
+    using CManager = infer::onnxruntime::CInferenceManager_ORT;
+    if (!CManager::IsExecutionTargetAvailable(infer::EExecutionTarget::cuda))
+    {
+        SKIP("The ONNX Runtime CUDA provider is required to exercise TF32");
+    }
+
+    infer::SRuntimeConfig runtime;
+    runtime.AddExecutionTarget(infer::EExecutionTarget::cuda);
+    runtime.SetAllowFallback(false);
+    runtime.SetDeviceId(0);
+    runtime.SetOrtCudaDisableTf32(true);
+    infer::CInferenceManager manager;
+    const auto model_path = fs::path(__FILE__).parent_path() / "test_data" / "square_matmul.onnx";
+    manager.LoadModelWithRuntimeConfig(model_path.string(), runtime);
+
+    // Each element of the product sums 512 terms of (1 + 2^-12) * 1. Every partial sum fits
+    // the float32 mantissa, so the result is exactly 512.125 in any summation order. TF32
+    // rounds 1 + 2^-12 to 1 and returns 512.
+    constexpr int64_t kSize = 512;
+    const std::vector<float> left(kSize * kSize, 1.0F + 0x1p-12F);
+    const std::vector<float> right(kSize * kSize, 1.0F);
+    const auto make_view = [&](const char* name, const std::vector<float>& values)
+    {
+        return infer::STensorView{{name,
+                                   infer::ETensorElementType::float32,
+                                   {kSize, kSize},
+                                   infer::EMemoryLocation::host},
+                                  values.data(),
+                                  values.size() * sizeof(float)};
+    };
+
+    const auto outputs = manager.Infer({make_view("left", left), make_view("right", right)});
+    REQUIRE(outputs.size() == 1U);
+    const std::vector<float> product = ReadFloatOutput(outputs.front());
+    REQUIRE(product.size() == left.size());
+    CAPTURE(product.front());
+    REQUIRE(std::count(product.begin(), product.end(), 512.125F) ==
+            static_cast<std::ptrdiff_t>(product.size()));
 }
