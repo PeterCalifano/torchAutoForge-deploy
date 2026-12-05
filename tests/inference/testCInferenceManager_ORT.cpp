@@ -317,6 +317,25 @@ TEST_CASE("CInferenceManager_single_float_helpers_require_a_loaded_single_output
     }
 }
 
+TEST_CASE("CInferenceManager_ORT_refuses_sequence_output_on_reload", "[inference][ort]")
+{
+    const auto model_path = fs::path(__FILE__).parent_path() / "test_data" / "sequence_output.onnx";
+    infer::SInferenceOptions options;
+    options.execution_target_priority = {infer::EExecutionTarget::cpu};
+    options.allow_fallback = false;
+    options.intra_op_num_threads = 1;
+    options.inter_op_num_threads = 1;
+    infer::onnxruntime::CInferenceManager_ORT manager(GetOrtFixturePath(), options);
+    const auto input =
+        MakeSequentialInputBuffer(manager.GetModelMetadata().inputs.front(), "input");
+
+    REQUIRE_THROWS_WITH(manager.LoadModel(model_path, options),
+                        "ONNX Runtime output 'items': only dense tensors are supported");
+    const auto outputs = manager.Infer({input.AsView()});
+    REQUIRE(outputs.size() == 1);
+    RequireReferenceOutput(outputs.front());
+}
+
 TEST_CASE("CInferenceManager_ORT_preserves_state_after_failed_reload", "[inference][ort]")
 {
     infer::SInferenceOptions options;

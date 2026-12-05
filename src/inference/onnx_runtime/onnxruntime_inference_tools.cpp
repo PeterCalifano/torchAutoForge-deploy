@@ -297,6 +297,13 @@ namespace ptafdeploy::inference::onnxruntime
                          : session.GetOutputNameAllocated(index, allocator);
             const Ort::TypeInfo type_info =
                 is_input ? session.GetInputTypeInfo(index) : session.GetOutputTypeInfo(index);
+            // ORT can return null tensor info for sequences and valid tensor info for sparse ports.
+            if (type_info.GetONNXType() != ONNX_TYPE_TENSOR)
+            {
+                throw std::runtime_error(std::string("ONNX Runtime ") +
+                                         (is_input ? "input" : "output") + " '" + name_ptr.get() +
+                                         "': only dense tensors are supported");
+            }
             const auto tensor_info = type_info.GetTensorTypeAndShapeInfo();
 
             ptafdeploy::inference::STensorDescriptor descriptor;
