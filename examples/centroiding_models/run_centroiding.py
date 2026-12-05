@@ -147,7 +147,7 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
     else:
         raise ValueError("Expected a .ptafmodel manifest or .onnx artifact")
 
-    if model.GetRole() != "centroiding":
+    if model.GetContract().role != ptaf.EModelRole.centroiding:
         raise RuntimeError("Centroiding requires task=centroiding")
     if model.GetNumInputs() != 1 or model.GetNumOutputs() != 1:
         raise RuntimeError("Centroiding requires exactly one input and one output")
@@ -170,10 +170,10 @@ def prepare_image(
         RuntimeError: If the input tensor contract is unsupported.
     """
 
-    input_info = model.GetInputInfo(0)
+    input_info = model.GetInputDescriptor(0)
     shape = list(input_info.shape)
     if (
-        input_info.dtype != "float32"
+        input_info.dtype != ptaf.ETensorElementType.float32
         or len(shape) != 4
         or shape[0] not in (-1, 1)
         or shape[1] != 1

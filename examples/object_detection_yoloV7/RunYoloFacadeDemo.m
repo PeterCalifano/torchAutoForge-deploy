@@ -52,7 +52,8 @@ if ~isfile(strImagePath)
 end
 
 oModel = LoadYoloModel_(strManifestPath, stOptions.strTarget, stOptions.ui32DeviceId);
-if ~strcmp(oModel.GetRole(), "object_detection")
+stContract = oModel.GetContract();
+if stContract.role ~= ptafdeploy.inference.EModelRole.object_detection
     error("ptafdeploy:YoloDemo:Role", ...
         "YOLO demo requires task=object_detection in the manifest.");
 end
@@ -61,8 +62,8 @@ if oModel.GetNumInputs() ~= 1 || oModel.GetNumOutputs() ~= 1
         "YOLO demo currently requires one model input and one output.");
 end
 
-stInputInfo = oModel.GetInputInfo(0);
-if ~strcmp(stInputInfo.dtype, "float32")
+stInputInfo = oModel.GetInputDescriptor(0);
+if stInputInfo.dtype ~= ptafdeploy.inference.ETensorElementType.float32
     error("ptafdeploy:YoloDemo:InputContract", ...
         "YOLO demo expects one float32 input with concrete shape [1,3,H,W].");
 end

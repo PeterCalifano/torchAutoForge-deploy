@@ -99,7 +99,7 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
             runtime.SetAllowFallback(False)
         model.LoadModelConfigWithRuntimeConfig(str(options.manifest_path), runtime)
 
-    if model.GetRole() != "object_detection":
+    if model.GetContract().role != ptaf.EModelRole.object_detection:
         raise RuntimeError("YOLO demo requires task=object_detection in the manifest")
     if model.GetNumInputs() != 1 or model.GetNumOutputs() != 1:
         raise RuntimeError("YOLO demo currently requires one model input and one output")
@@ -119,10 +119,10 @@ def prepare_image(model: ptaf.CModelFacade, image_path: Path) -> ptaf.SFloatTens
     Raises:
         RuntimeError: If the model input is not concrete float32 NCHW RGB.
     """
-    input_info = model.GetInputInfo(0)
+    input_info = model.GetInputDescriptor(0)
     shape = list(input_info.shape)
     if (
-        input_info.dtype != "float32"
+        input_info.dtype != ptaf.ETensorElementType.float32
         or len(shape) != 4
         or shape[0] != 1
         or shape[1] != 3

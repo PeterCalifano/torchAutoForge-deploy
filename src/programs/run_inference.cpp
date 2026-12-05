@@ -406,9 +406,8 @@ namespace
      * @throws std::invalid_argument If an override changes rank or a static dimension, or if a
      * dynamic dimension remains unresolved.
      */
-    [[nodiscard]] std::vector<int64_t> ResolveShape(
-        const infer::STensorInfo& input_info,
-        const TNamedValues& shape_specs)
+    [[nodiscard]] std::vector<int64_t> ResolveShape(const infer::STensorDescriptor& input_info,
+                                                    const TNamedValues& shape_specs)
     {
         std::vector<int64_t> shape = input_info.shape;
         if (const std::string* shape_spec = FindNamedValue(shape_specs, input_info.name))
@@ -525,13 +524,14 @@ namespace
             infer::ResolveNamedTensorValues(arguments.fill_specs, input_infos, "--fill");
 
         std::vector<infer::SFloatTensor> inputs;
-        inputs.reserve(input_infos.size());
-        for (const infer::STensorInfo& input_info : input_infos)
+        const auto& input_descriptors = manager.GetModelMetadata().inputs;
+        inputs.reserve(input_descriptors.size());
+        for (const infer::STensorDescriptor& input_info : input_descriptors)
         {
-            if (input_info.dtype != "float32")
+            if (input_info.dtype != infer::ETensorElementType::float32)
             {
                 throw std::invalid_argument("Input '" + input_info.name + "' uses " +
-                                            input_info.dtype +
+                                            infer::ToString(input_info.dtype) +
                                             "; run_inference accepts float32 only.");
             }
 

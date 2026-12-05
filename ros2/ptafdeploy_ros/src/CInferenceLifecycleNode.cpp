@@ -53,7 +53,7 @@ namespace ptafdeploy_ros
                                   std::shared_ptr<InferFloatTensors::Response> response)
                 { HandleInference(request, std::move(response)); });
 
-            model_role_ = contract.role;
+            model_role_ = facade->GetRole();
             backend_detail_ = contract.backend_detail;
             model_facade_ = std::move(facade);
             model_loaded_ = true;

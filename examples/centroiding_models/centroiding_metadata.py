@@ -46,7 +46,7 @@ def metadata(
         result["model"] = {
             "artifact_path": c.artifact_path,
             "config_path": c.config_path,
-            "task": c.role,
+            "task": model.GetRole(),
             "backend_detail": c.backend_detail,
             "preprocessing": c.preprocessing,
             "postprocessing": c.postprocessing,
@@ -63,10 +63,12 @@ def metadata(
                 "tensorrt_optimization_profile_index": r.GetTensorRtOptimizationProfileIndex(),
             },
             "inputs": [
-                {"name": t.name, "dtype": t.dtype, "shape": list(t.shape)} for t in c.inputs
+                {"name": t.name, "dtype": model.GetInputInfo(i).dtype, "shape": list(t.shape)}
+                for i, t in enumerate(c.inputs)
             ],
             "outputs": [
-                {"name": t.name, "dtype": t.dtype, "shape": list(t.shape)} for t in c.outputs
+                {"name": t.name, "dtype": model.GetOutputInfo(i).dtype, "shape": list(t.shape)}
+                for i, t in enumerate(c.outputs)
             ],
         }
     return result

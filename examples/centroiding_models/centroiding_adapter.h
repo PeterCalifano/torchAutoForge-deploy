@@ -58,8 +58,8 @@ namespace ptafdeploy::examples::centroiding_models
      * @throws std::overflow_error If image cardinality exceeds host limits.
      * @throws cv::Exception If OpenCV cannot resize or allocate the image.
      */
-    [[nodiscard]] infer::SFloatTensor PrepareImageTensor(const cv::Mat& grayscale_image,
-                                                         const infer::STensorInfo& input_info);
+    [[nodiscard]] infer::SFloatTensor
+    PrepareImageTensor(const cv::Mat& grayscale_image, const infer::STensorDescriptor& input_info);
 
     /**
      * @brief Validate and map one normalized `[x,y]` prediction.

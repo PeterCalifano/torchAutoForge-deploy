@@ -62,6 +62,10 @@ properties and NUL bytes are rejected to prevent ambiguous parsing or truncated
 paths. The compiled schema is shared across calls; each call owns its document
 and validator. Validation runs during configuration loading, not inference.
 
+`SerializeModelContractJson(contract)` returns the contract as JSON in C++, Python and MATLAB.
+`runtime` records the loading configuration using manifest names, including `"auto"`.
+`backend_detail` describes the backend that was loaded.
+
 The schema is embedded in the core library and installed under
 `share/autoforge_deploy/schemas`. Validation requires no network access, OpenCV,
 or optional inference-output component. `GetPtafModelSchemaJson()` returns the

@@ -50,7 +50,8 @@ TEST_CASE("centroiding_prepares_grayscale_nchw_input", "[example][centroiding]")
     image.at<uint8_t>(1, 1) = 224U;
     image.at<uint8_t>(1, 2) = 255U;
 
-    const infer::STensorInfo input_info{"image", "float32", {-1, 1, 2, 3}, "host"};
+    const infer::STensorDescriptor input_info{
+        "image", infer::ETensorElementType::float32, {-1, 1, 2, 3}, infer::EMemoryLocation::host};
     const infer::SFloatTensor tensor = demo::PrepareImageTensor(image, input_info);
 
     REQUIRE(tensor.name == "image");
@@ -85,12 +86,17 @@ TEST_CASE("centroiding_rejects_invalid_model_contracts", "[example][centroiding]
 
     REQUIRE_THROWS_AS(
         demo::PrepareImageTensor(grayscale_image,
-                                 infer::STensorInfo{"image", "float32", {-1, 3, 2, 3}, "host"}),
+                                 infer::STensorDescriptor{"image",
+                                                          infer::ETensorElementType::float32,
+                                                          {-1, 3, 2, 3},
+                                                          infer::EMemoryLocation::host}),
         std::invalid_argument);
-    REQUIRE_THROWS_AS(
-        demo::PrepareImageTensor(color_image,
-                                 infer::STensorInfo{"image", "float32", {-1, 1, 2, 3}, "host"}),
-        std::invalid_argument);
+    REQUIRE_THROWS_AS(demo::PrepareImageTensor(
+                          color_image, infer::STensorDescriptor{"image",
+                                                                infer::ETensorElementType::float32,
+                                                                {-1, 1, 2, 3},
+                                                                infer::EMemoryLocation::host}),
+                      std::invalid_argument);
     REQUIRE_THROWS_AS(
         demo::DecodeCentroid(infer::SFloatTensor{"prediction", {1, 3}, {0.25F, 0.75F, 1.0F}},
                              cv::Size{2048, 1536}, cv::Size{320, 240}),
@@ -130,7 +136,8 @@ TEST_CASE("centroiding_runs_external_onnx_on_bright_ellipse",
     const cv::Mat image = cv::imread(PTAFDEPLOY_CENTROIDING_FIXTURE, cv::IMREAD_GRAYSCALE);
     REQUIRE_FALSE(image.empty());
 
-    const infer::SFloatTensor input = demo::PrepareImageTensor(image, model.GetInputInfo(0));
+    const infer::SFloatTensor input =
+        demo::PrepareImageTensor(image, model.GetContract().inputs.front());
     const infer::SFloatTensor output = model.InferSingleFloatTensor(input);
     const demo::SCentroidResult result = demo::DecodeCentroid(
         output, cv::Size{static_cast<int>(input.shape[3]), static_cast<int>(input.shape[2])},

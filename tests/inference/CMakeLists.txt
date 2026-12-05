@@ -370,6 +370,20 @@ if(ENABLE_TESTS
       LABELS "python;pytest"
       SKIP_RETURN_CODE 5
       TIMEOUT 120)
+
+    # The contract is filled by hand, so this runs in every wrapper build.
+    add_test(NAME ${LIB_NAMESPACE}_python_model_contract_json
+      COMMAND ${CMAKE_COMMAND} -E env
+              "PYTHONPATH=${PROJECT_BINARY_DIR}/python:$ENV{PYTHONPATH}"
+              "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+              "PYTHONDONTWRITEBYTECODE=1"
+              ${_python_build_info_executable} -m pytest -q -rs -p no:cacheprovider
+              "${PROJECT_SOURCE_DIR}/tests/python/test_model_contract_json.py")
+    set_tests_properties(${LIB_NAMESPACE}_python_model_contract_json PROPERTIES
+      WORKING_DIRECTORY "${PROJECT_BINARY_DIR}/python"
+      LABELS "python;pytest"
+      SKIP_RETURN_CODE 5
+      TIMEOUT 120)
   endif()
 endif()
 

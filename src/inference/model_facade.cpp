@@ -283,7 +283,97 @@ namespace ptafdeploy::inference
                 throw std::runtime_error("No model has been loaded.");
             }
         }
+
+        using CJsonWriter =
+            rapidjson::Writer<rapidjson::StringBuffer, rapidjson::UTF8<>, rapidjson::UTF8<>,
+                              rapidjson::CrtAllocator, rapidjson::kWriteValidateEncodingFlag>;
+
+        void WriteJsonString(CJsonWriter& writer, const char* key, const std::string& value)
+        {
+            writer.Key(key);
+            if (!writer.String(value.data(), static_cast<rapidjson::SizeType>(value.size())))
+            {
+                throw std::invalid_argument(std::string("Model contract field '") + key +
+                                            "' is not valid UTF-8.");
+            }
+        }
+
+        void WriteJsonTensorDescriptors(CJsonWriter& writer, const char* key,
+                                        const std::vector<STensorDescriptor>& tensors)
+        {
+            writer.Key(key);
+            writer.StartArray();
+            for (const STensorDescriptor& tensor : tensors)
+            {
+                writer.StartObject();
+                WriteJsonString(writer, "name", tensor.name);
+                WriteJsonString(writer, "dtype", ToString(tensor.dtype));
+                writer.Key("shape");
+                writer.StartArray();
+                for (const int64_t dimension : tensor.shape)
+                {
+                    writer.Int64(dimension);
+                }
+                writer.EndArray();
+                WriteJsonString(writer, "location", ToString(tensor.location));
+                writer.EndObject();
+            }
+            writer.EndArray();
+        }
     } // namespace
+
+    std::string SerializeModelContractJson(const SModelContract& contract)
+    {
+        rapidjson::StringBuffer buffer;
+        CJsonWriter writer(buffer);
+        writer.StartObject();
+        WriteJsonString(writer, "config_path", contract.config_path);
+        WriteJsonString(writer, "artifact_path", contract.artifact_path);
+        WriteJsonString(writer, "task", ToString(contract.role));
+        WriteJsonString(writer, "preprocessing", contract.preprocessing);
+        WriteJsonString(writer, "postprocessing", contract.postprocessing);
+        WriteJsonString(writer, "backend_detail", contract.backend_detail);
+
+        // The runtime object uses the keys and names of a manifest.
+        const SRuntimeConfig& runtime = contract.runtime;
+        writer.Key("runtime");
+        writer.StartObject();
+        WriteJsonString(writer, "backend", ToString(runtime.backend));
+        WriteJsonString(writer, "artifact", ToString(runtime.artifact));
+        writer.Key("allow_fallback");
+        writer.Bool(runtime.allow_fallback);
+        writer.Key("execution_target_priority");
+        writer.StartArray();
+        for (const EExecutionTarget target : runtime.execution_target_priority)
+        {
+            const std::string name = ToString(target);
+            writer.String(name.data(), static_cast<rapidjson::SizeType>(name.size()));
+        }
+        writer.EndArray();
+        writer.Key("device_id");
+        writer.Int(runtime.device_id);
+        writer.Key("intra_op_num_threads");
+        writer.Int(runtime.intra_op_num_threads);
+        writer.Key("inter_op_num_threads");
+        writer.Int(runtime.inter_op_num_threads);
+        writer.Key("enable_profiling");
+        writer.Bool(runtime.enable_profiling);
+        WriteJsonString(writer, "log_id", runtime.log_id);
+        writer.Key("tensorrt_optimization_profile_index");
+        writer.Int(runtime.tensorrt_optimization_profile_index);
+        writer.Key("max_allocation_bytes");
+        writer.Uint64(runtime.max_allocation_bytes);
+        WriteJsonString(writer, "ort_tensorrt_engine_cache_path",
+                        runtime.ort_tensorrt_engine_cache_path);
+        writer.Key("ort_cuda_disable_tf32");
+        writer.Bool(runtime.ort_cuda_disable_tf32);
+        writer.EndObject();
+
+        WriteJsonTensorDescriptors(writer, "inputs", contract.inputs);
+        WriteJsonTensorDescriptors(writer, "outputs", contract.outputs);
+        writer.EndObject();
+        return {buffer.GetString(), buffer.GetSize()};
+    }
 
     SRuntimeConfig ReadPtafModelRuntimeConfig(const std::string& config_path)
     {
@@ -400,7 +490,8 @@ namespace ptafdeploy::inference
         auto& contract = pending_model_state->contract;
 
         // Materialize caller-supplied contract fields before loading any backend.
-        contract.role = ToString(normalized_config.role);
+        contract.role = normalized_config.role;
+        pending_model_state->role_name = ToString(contract.role);
         contract.artifact_path = model_path;
         if (!config_path.empty())
         {
@@ -412,10 +503,12 @@ namespace ptafdeploy::inference
 
         // Metadata copies and diagnostics may throw even after backend loading succeeds.
         pending_model_state->manager.LoadModelWithRuntimeConfig(model_path, runtime_config);
-        contract.backend_detail = pending_model_state->manager.GetBackendDetail();
-        contract.inputs = pending_model_state->manager.GetInputInfos();
-        contract.outputs = pending_model_state->manager.GetOutputInfos();
-        GetLogger().info("Loaded task=", contract.role, ", artifact=", contract.artifact_path);
+        const SModelMetadata& metadata = pending_model_state->manager.GetModelMetadata();
+        contract.backend_detail = metadata.backend_detail;
+        contract.inputs = metadata.inputs;
+        contract.outputs = metadata.outputs;
+        GetLogger().info("Loaded task=", pending_model_state->role_name,
+                         ", artifact=", contract.artifact_path);
         GetLogger().debug("Preprocessing=", contract.preprocessing,
                           ", postprocessing=", contract.postprocessing);
 
@@ -432,7 +525,7 @@ namespace ptafdeploy::inference
     std::string CModelFacade::GetRole() const
     {
         EnsureModelLoaded(loaded_model_->contract);
-        return loaded_model_->contract.role;
+        return loaded_model_->role_name;
     }
 
     std::string CModelFacade::GetPreprocessing() const
@@ -467,6 +560,12 @@ namespace ptafdeploy::inference
         return loaded_model_->manager.GetInputInfo(index);
     }
 
+    STensorDescriptor CModelFacade::GetInputDescriptor(const size_t index) const
+    {
+        EnsureModelLoaded(loaded_model_->contract);
+        return loaded_model_->contract.inputs.at(index);
+    }
+
     STensorInfo CModelFacade::GetOutputInfo(const size_t index) const
     {
         return loaded_model_->manager.GetOutputInfo(index);
@@ -475,7 +574,7 @@ namespace ptafdeploy::inference
     std::vector<STensorBuffer> CModelFacade::Infer(const std::vector<STensorView>& inputs) const
     {
         EnsureModelLoaded(loaded_model_->contract);
-        GetLogger().trace("Running task=", loaded_model_->contract.role, " with ", inputs.size(),
+        GetLogger().trace("Running task=", loaded_model_->role_name, " with ", inputs.size(),
                           " input tensor view(s).");
         return loaded_model_->manager.Infer(inputs);
     }
@@ -483,7 +582,7 @@ namespace ptafdeploy::inference
     CTensorTuple CModelFacade::InferTensors(const CTensorTuple& inputs) const
     {
         EnsureModelLoaded(loaded_model_->contract);
-        GetLogger().trace("Running task=", loaded_model_->contract.role, " with ", inputs.size(),
+        GetLogger().trace("Running task=", loaded_model_->role_name, " with ", inputs.size(),
                           " tuple tensor(s).");
         return loaded_model_->manager.InferTensors(inputs);
     }
@@ -492,7 +591,7 @@ namespace ptafdeploy::inference
     CModelFacade::InferFloatTensors(const std::vector<SFloatTensor>& inputs) const
     {
         EnsureModelLoaded(loaded_model_->contract);
-        GetLogger().trace("Running task=", loaded_model_->contract.role, " with ", inputs.size(),
+        GetLogger().trace("Running task=", loaded_model_->role_name, " with ", inputs.size(),
                           " input tensor(s).");
         return loaded_model_->manager.InferFloatTensors(inputs);
     }

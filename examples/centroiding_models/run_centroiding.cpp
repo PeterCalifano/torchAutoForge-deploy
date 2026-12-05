@@ -267,8 +267,9 @@ int main(const int argc, char** argv)
         {
             infer::CModelFacade model;
             LoadModel(arguments, model);
-            if (model.GetRole() != "centroiding" || model.GetNumInputs() != 1U ||
-                model.GetNumOutputs() != 1U)
+            const auto contract = model.GetContract();
+            if (contract.role != infer::EModelRole::centroiding || contract.inputs.size() != 1U ||
+                contract.outputs.size() != 1U)
                 throw std::invalid_argument("Centroiding requires one image input and one output");
             if (report)
                 report->metadata = demo::RunMetadata(arguments.image_path, frames.size(), &model,
@@ -284,7 +285,7 @@ int main(const int argc, char** argv)
                 if (image.empty())
                     throw std::runtime_error("Cannot decode image: " + source.string());
                 stage = "preprocessing";
-                const auto input = demo::PrepareImageTensor(image, model.GetInputInfo(0));
+                const auto input = demo::PrepareImageTensor(image, contract.inputs.front());
                 stage = "inference";
                 const auto start = std::chrono::steady_clock::now();
                 const auto output = model.InferSingleFloatTensor(input);

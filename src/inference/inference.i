@@ -44,6 +44,27 @@ enum class EModelRole {
     custom
 };
 
+enum class ETensorElementType {
+    boolean,
+    uint8,
+    int8,
+    uint16,
+    int16,
+    uint32,
+    int32,
+    uint64,
+    int64,
+    float16,
+    bfloat16,
+    float32,
+    float64
+};
+
+enum class EMemoryLocation {
+    host,
+    device_cuda
+};
+
 enum class EBoundingBoxEncoding {
     center_xywh,
     corners_xyxy
@@ -76,6 +97,16 @@ class STensorInfo
     string dtype;
     std::vector<int64_t> shape;
     string location;
+};
+
+class STensorDescriptor
+{
+    STensorDescriptor();
+
+    string name;
+    ptafdeploy::inference::ETensorElementType dtype;
+    std::vector<int64_t> shape;
+    ptafdeploy::inference::EMemoryLocation location;
 };
 
 class SFloatTensor
@@ -267,14 +298,16 @@ class SModelContract
 
     string config_path;
     string artifact_path;
-    string role;
+    ptafdeploy::inference::EModelRole role;
     string preprocessing;
     string postprocessing;
     ptafdeploy::inference::SRuntimeConfig runtime;
     string backend_detail;
-    std::vector<ptafdeploy::inference::STensorInfo> inputs;
-    std::vector<ptafdeploy::inference::STensorInfo> outputs;
+    std::vector<ptafdeploy::inference::STensorDescriptor> inputs;
+    std::vector<ptafdeploy::inference::STensorDescriptor> outputs;
 };
+
+string SerializeModelContractJson(const ptafdeploy::inference::SModelContract& contract);
 
 class CModelFacade
 {
@@ -311,6 +344,7 @@ class CModelFacade
     size_t GetNumInputs() const;
     size_t GetNumOutputs() const;
     ptafdeploy::inference::STensorInfo GetInputInfo(size_t index) const;
+    ptafdeploy::inference::STensorDescriptor GetInputDescriptor(size_t index) const;
     ptafdeploy::inference::STensorInfo GetOutputInfo(size_t index) const;
 
     ptafdeploy::inference::SFloatTensor InferSingleFloatTensor(

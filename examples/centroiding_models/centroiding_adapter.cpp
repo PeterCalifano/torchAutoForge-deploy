@@ -16,7 +16,7 @@ namespace ptafdeploy::examples::centroiding_models
     using J = out::SJsonValue;
     namespace fs = std::filesystem;
     infer::SFloatTensor PrepareImageTensor(const cv::Mat& grayscale_image,
-                                           const infer::STensorInfo& input_info)
+                                           const infer::STensorDescriptor& input_info)
     {
         if (grayscale_image.empty() || grayscale_image.type() != CV_8UC1)
         {
@@ -24,7 +24,7 @@ namespace ptafdeploy::examples::centroiding_models
                 "Centroiding requires a non-empty unsigned 8-bit grayscale image.");
         }
 
-        if (input_info.name.empty() || input_info.dtype != "float32" ||
+        if (input_info.name.empty() || input_info.dtype != infer::ETensorElementType::float32 ||
             input_info.shape.size() != 4U)
         {
             throw std::invalid_argument(
@@ -139,15 +139,17 @@ namespace ptafdeploy::examples::centroiding_models
         if (model)
         {
             const auto c = model->GetContract();
-            const auto tensors = [](const std::vector<infer::STensorInfo>& infos) -> J {
+            const auto tensors = [](const std::vector<infer::STensorDescriptor>& infos) -> J
+            {
                 J::Array result;
                 for (const auto& info : infos)
                 {
                     J::Array shape;
                     for (auto extent : info.shape)
                         shape.emplace_back(extent);
-                    result.emplace_back(J::Object{
-                        {"name", info.name}, {"dtype", info.dtype}, {"shape", std::move(shape)}});
+                    result.emplace_back(J::Object{{"name", info.name},
+                                                  {"dtype", infer::ToString(info.dtype)},
+                                                  {"shape", std::move(shape)}});
                 }
                 return result;
             };
@@ -157,7 +159,7 @@ namespace ptafdeploy::examples::centroiding_models
             metadata.fields["model"] = J::Object{
                 {"artifact_path", c.artifact_path},
                 {"config_path", c.config_path},
-                {"task", c.role},
+                {"task", model->GetRole()},
                 {"backend_detail", c.backend_detail},
                 {"preprocessing", c.preprocessing},
                 {"postprocessing", c.postprocessing},

@@ -55,7 +55,7 @@ TEST_CASE("CModelFacade_exposes_role_contract", "[inference][model_facade]")
 
     const infer::SModelContract contract = model.GetContract();
     REQUIRE(contract.artifact_path == model_path);
-    REQUIRE(contract.role == "centroiding");
+    REQUIRE(contract.role == infer::EModelRole::centroiding);
     REQUIRE(contract.preprocessing == "caller_supplied_tensors");
     REQUIRE(contract.postprocessing == "raw_model_outputs");
     REQUIRE(contract.inputs.size() == 1);
@@ -184,7 +184,7 @@ TEST_CASE("CModelFacade_loads_role_configs", "[inference][model_facade]")
         model.LoadModelConfig(GetModelConfigPath("centroiding_fixture.ptafmodel").string());
 
         const infer::SModelContract contract = model.GetContract();
-        REQUIRE(contract.role == "centroiding");
+        REQUIRE(contract.role == infer::EModelRole::centroiding);
         REQUIRE(contract.preprocessing == "caller_supplied_tensors");
         REQUIRE(contract.postprocessing == "centroid_xy_float32");
         REQUIRE(contract.runtime.backend == infer::EInferenceBackend::onnxruntime);

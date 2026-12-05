@@ -411,7 +411,7 @@ namespace
         {
             std::vector<std::vector<int64_t>> shapes;
             shapes.reserve(contract.inputs.size());
-            for (const infer::STensorInfo& input_info : contract.inputs)
+            for (const infer::STensorDescriptor& input_info : contract.inputs)
             {
                 shapes.push_back(MakeConcreteShape(input_info.shape));
             }
@@ -448,11 +448,12 @@ namespace
         inputs.reserve(contract.inputs.size());
         for (size_t input_index = 0U; input_index < contract.inputs.size(); ++input_index)
         {
-            const infer::STensorInfo& input_info = contract.inputs[input_index];
-            if (input_info.dtype != "float32")
+            const infer::STensorDescriptor& input_info = contract.inputs[input_index];
+            if (input_info.dtype != infer::ETensorElementType::float32)
             {
                 throw std::invalid_argument("Input '" + input_info.name + "' is " +
-                                            input_info.dtype + "; --entry " + ToString(entry) +
+                                            infer::ToString(input_info.dtype) + "; --entry " +
+                                            ToString(entry) +
                                             " needs float32 inputs. Use --entry tensors or "
                                             "--entry views.");
             }
@@ -492,36 +493,12 @@ namespace
     }
 
     /**
-     * @brief Map a contract dtype name to its tensor element type.
-     * @param input_info Model input metadata carrying a dtype name such as `int64`.
-     * @return Element type whose metadata name equals the input dtype.
-     * @throws std::runtime_error If the dtype name is not a known element type.
-     */
-    [[nodiscard]] infer::ETensorElementType
-    ParseTensorElementType(const infer::STensorInfo& input_info)
-    {
-        using enum infer::ETensorElementType;
-        for (const infer::ETensorElementType dtype :
-             {boolean, uint8, int8, uint16, int16, uint32, int32, uint64, int64, float16, bfloat16,
-              float32, float64})
-        {
-            if (infer::ToString(dtype) == input_info.dtype)
-            {
-                return dtype;
-            }
-        }
-
-        throw std::runtime_error("Input '" + input_info.name + "' has unknown dtype '" +
-                                 input_info.dtype + "'.");
-    }
-
-    /**
      * @brief Allocate deterministic zero-valued inputs of each input's model dtype.
      * @param contract Loaded role-level model contract in authoritative input order.
      * @param single_input_shape_override Optional concrete shape for a single-input model.
      * @return Owned typed tensors in model input order.
      * @throws std::invalid_argument If an override is supplied for a multi-input model.
-     * @throws std::runtime_error If an input dtype is unknown or its buffer exceeds the limit.
+     * @throws std::runtime_error If an input buffer exceeds the limit.
      * @throws std::overflow_error If a resolved tensor byte count exceeds host capacity.
      */
     [[nodiscard]] std::vector<infer::STensorBuffer>
@@ -537,10 +514,10 @@ namespace
         inputs.reserve(contract.inputs.size());
         for (size_t input_index = 0U; input_index < contract.inputs.size(); ++input_index)
         {
-            const infer::STensorInfo& input_info = contract.inputs[input_index];
+            const infer::STensorDescriptor& input_info = contract.inputs[input_index];
             inputs.push_back(infer::MakeOwnedTensorBuffer(
                 infer::STensorDescriptor{.name = input_info.name,
-                                         .dtype = ParseTensorElementType(input_info),
+                                         .dtype = input_info.dtype,
                                          .shape = std::move(shapes[input_index]),
                                          .location = infer::EMemoryLocation::host},
                 contract.runtime.max_allocation_bytes));
@@ -744,7 +721,8 @@ int main(const int argc, char** argv)
         const double load_ms = ElapsedMilliseconds(load_start_time);
 
         const infer::SModelContract contract = model.GetContract();
-        GetLogger().debug("Resolved task=", contract.role, ", inputs=", contract.inputs.size(),
+        const std::string role_name = model.GetRole();
+        GetLogger().debug("Resolved task=", role_name, ", inputs=", contract.inputs.size(),
                           ", outputs=", contract.outputs.size());
 
         // Manifests resolve their artifact path only through loading; raw artifacts
@@ -756,7 +734,7 @@ int main(const int argc, char** argv)
 
         const SLatencySummary latency = SummarizeLatencies(BenchmarkEntry(model, contract, args));
 
-        std::cout << "task=" << contract.role << '\n';
+        std::cout << "task=" << role_name << '\n';
         std::cout << "backend=" << contract.backend_detail << '\n';
         std::cout << "entry=" << ToString(args.entry) << '\n';
         std::cout << "inputs=" << contract.inputs.size() << '\n';

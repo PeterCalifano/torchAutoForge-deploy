@@ -48,7 +48,7 @@ namespace ptafdeploy::inference
     /**
      * @brief Loaded model contract visible to wrappers and applications.
      *
-     * Contains resolved artifact path, semantic role labels, runtime choices,
+     * Contains resolved artifact path, semantic role and pipeline labels, runtime choices,
      * backend diagnostic detail, and wrapper-safe tensor metadata.
      */
     struct SModelContract
@@ -57,21 +57,30 @@ namespace ptafdeploy::inference
         std::string config_path{};
         /** @brief Resolved model artifact path. */
         std::string artifact_path{};
-        /** @brief Stable semantic role name. */
-        std::string role{"raw_tensor"};
+        /** @brief Semantic model role. */
+        EModelRole role{EModelRole::raw_tensor};
         /** @brief Declarative preprocessing pipeline name. */
         std::string preprocessing{"caller_supplied_tensors"};
         /** @brief Declarative postprocessing pipeline name. */
         std::string postprocessing{"raw_model_outputs"};
-        /** @brief Effective runtime configuration. */
+        /** @brief Runtime configuration passed to model loading. */
         SRuntimeConfig runtime{};
         /** @brief Backend and provider diagnostic description. */
         std::string backend_detail{};
         /** @brief Wrapper-safe input metadata in model order. */
-        std::vector<STensorInfo> inputs{};
+        std::vector<STensorDescriptor> inputs{};
         /** @brief Wrapper-safe output metadata in model order. */
-        std::vector<STensorInfo> outputs{};
+        std::vector<STensorDescriptor> outputs{};
     };
+
+    /**
+     * @brief Serialize a model contract to compact UTF-8 JSON with stable enum names.
+     * @param contract Contract to serialize, such as the result of CModelFacade::GetContract().
+     * @return JSON text containing one object.
+     * @throws std::invalid_argument If a string of the contract is not valid UTF-8.
+     * @throws std::runtime_error If an enum value is unsupported.
+     */
+    [[nodiscard]] std::string SerializeModelContractJson(const SModelContract& contract);
 
     /**
      * @brief Public backend-agnostic model facade.
@@ -197,6 +206,12 @@ namespace ptafdeploy::inference
         /** @brief Return input metadata. @param index Input index. @return Wrapper-safe metadata.
          */
         [[nodiscard]] STensorInfo GetInputInfo(size_t index) const;
+        /** @brief Copy typed input metadata for the specified zero-based index.
+         * @param index Input index.
+         * @return Input descriptor from the loaded model.
+         * @throws std::out_of_range When the index is invalid.
+         * @throws std::runtime_error When the model is unloaded. */
+        [[nodiscard]] STensorDescriptor GetInputDescriptor(size_t index) const;
         /** @brief Return output metadata. @param index Output index. @return Wrapper-safe metadata.
          */
         [[nodiscard]] STensorInfo GetOutputInfo(size_t index) const;
@@ -264,6 +279,7 @@ namespace ptafdeploy::inference
         {
             CInferenceManager manager{};
             SModelContract contract{};
+            std::string role_name{};
         };
 
         void LoadModelAndContract(const std::string& model_path, const std::string& config_path,

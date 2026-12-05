@@ -151,11 +151,12 @@ namespace
     }
 
     [[nodiscard]] infer::SFloatTensor PrepareImage(const cv::Mat& image,
-                                                   const infer::STensorInfo& input_info)
+                                                   const infer::STensorDescriptor& input_info)
     {
-        if (input_info.dtype != "float32" || input_info.shape.size() != 4U ||
-            input_info.shape[0] != 1 || input_info.shape[1] != 3 || input_info.shape[2] <= 0 ||
-            input_info.shape[3] <= 0 || input_info.shape[2] > std::numeric_limits<int>::max() ||
+        if (input_info.dtype != infer::ETensorElementType::float32 ||
+            input_info.shape.size() != 4U || input_info.shape[0] != 1 || input_info.shape[1] != 3 ||
+            input_info.shape[2] <= 0 || input_info.shape[3] <= 0 ||
+            input_info.shape[2] > std::numeric_limits<int>::max() ||
             input_info.shape[3] > std::numeric_limits<int>::max())
         {
             throw std::runtime_error(
@@ -231,11 +232,12 @@ int main(const int argc, char** argv)
                           ";max_detections=", arguments.max_detections);
         infer::CModelFacade model;
         LoadModel(arguments, model);
-        if (model.GetRole() != "object_detection")
+        const auto contract = model.GetContract();
+        if (contract.role != infer::EModelRole::object_detection)
         {
             throw std::runtime_error("YOLO demo requires task=object_detection in the manifest.");
         }
-        if (model.GetNumInputs() != 1U || model.GetNumOutputs() != 1U)
+        if (contract.inputs.size() != 1U || contract.outputs.size() != 1U)
         {
             throw std::runtime_error(
                 "YOLO demo currently requires one model input and one output.");
@@ -248,7 +250,7 @@ int main(const int argc, char** argv)
                                         arguments.image_path.string());
         }
 
-        const infer::SFloatTensor input = PrepareImage(image, model.GetInputInfo(0));
+        const infer::SFloatTensor input = PrepareImage(image, contract.inputs.front());
         const infer::SFloatTensor output = model.InferSingleFloatTensor(input);
         if (output.shape.empty() || output.shape.back() < 6)
         {
