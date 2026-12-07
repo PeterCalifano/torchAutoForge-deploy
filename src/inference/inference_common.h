@@ -123,6 +123,7 @@ namespace ptafdeploy::inference
      * Strings are intentional here: MATLAB/Python bindings should not need to
      * understand C++ enum values to inspect loaded model contracts.
      */
+    // TODO (PC) perhaps we should avoid leaving this as usable from c++ being intentionally a seemingly "duplicate" ONLY for wrapper facade 
     struct STensorInfo
     {
         std::string name{};
