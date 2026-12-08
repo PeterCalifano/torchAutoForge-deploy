@@ -96,17 +96,15 @@ namespace ptafdeploy::examples::centroiding_models
         const infer::SFloatTensor& output, const SCentroidResult& result, double duration,
         const std::string& overlay);
     /**
-     * @brief Build run metadata; model remains null until loading succeeds.
+     * @brief Build run metadata before model loading.
      * @param input Supplied source location.
      * @param count Number of selected frames.
-     * @param model Borrowed loaded facade, or null before loading.
      * @param requested_model Supplied manifest or artifact path.
      * @return Typed run metadata without status or frame records.
      * @throws std::exception If metadata or source inspection fails.
      */
     [[nodiscard]] ptafdeploy::utils::inference_output::SRunMetadata RunMetadata(
         const std::filesystem::path& input, size_t count,
-        const infer::CModelFacade* model = nullptr,
         const std::filesystem::path& requested_model = {});
     /**
      * @brief Draw clipped crosshair strokes, preserving original pixels elsewhere.

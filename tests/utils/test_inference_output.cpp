@@ -224,3 +224,13 @@ TEST_CASE("Report publication failure preserves the prior report and committed s
         inference_output::ReadInferenceReport(test_directory / "predictions.json").frames.size() ==
         1);
 }
+
+TEST_CASE("JSON text parsing preserves wide integers and rejects malformed input",
+          "[utils][output][json]")
+{
+    CHECK_THROWS(inference_output::ParseJson("{broken"));
+    const auto parsed = inference_output::ParseJson("[-9007199254740993,18446744073709551615]");
+    const auto& numbers = std::get<inference_output::SJsonValue::Array>(parsed.value);
+    REQUIRE(std::get<int64_t>(numbers.at(0).value) == -9007199254740993LL);
+    REQUIRE(std::get<uint64_t>(numbers.at(1).value) == 18446744073709551615ULL);
+}

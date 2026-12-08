@@ -9,11 +9,15 @@
 #include <rapidjson/istreamwrapper.h>
 #include <rapidjson/document.h>
 #include <stdexcept>
+#include <string_view>
 
 namespace ptafdeploy::utils::inference_output
 {
     namespace
     {
+        constexpr unsigned kJsonParseFlags =
+            rapidjson::kParseValidateEncodingFlag | rapidjson::kParseFullPrecisionFlag;
+
         SJsonValue ConvertParsedJsonValue(const rapidjson::Value& value)
         {
             if (value.IsNull())
@@ -80,6 +84,20 @@ namespace ptafdeploy::utils::inference_output
         }
     } // namespace
 
+    SJsonValue ParseJson(const std::string_view text)
+    {
+        rapidjson::Document parsed_document;
+        parsed_document.Parse<kJsonParseFlags>(text.data(), text.size());
+        if (parsed_document.HasParseError())
+        {
+            throw std::invalid_argument(
+                std::string("Invalid JSON: ") +
+                rapidjson::GetParseError_En(parsed_document.GetParseError()) + " at byte " +
+                std::to_string(parsed_document.GetErrorOffset()));
+        }
+        return ConvertParsedJsonValue(parsed_document);
+    }
+
     SJsonValue ReadJsonFile(const std::filesystem::path& json_path)
     {
         std::ifstream input_stream(json_path, std::ios::binary);
@@ -89,8 +107,7 @@ namespace ptafdeploy::utils::inference_output
         // Validate encoding and parse precision before exposing any report fields.
         rapidjson::IStreamWrapper json_stream(input_stream);
         rapidjson::Document parsed_document;
-        parsed_document.ParseStream<rapidjson::kParseValidateEncodingFlag |
-                                    rapidjson::kParseFullPrecisionFlag>(json_stream);
+        parsed_document.ParseStream<kJsonParseFlags>(json_stream);
         if (input_stream.bad())
             throw std::runtime_error("JSON read failed: " + json_path.string());
         if (parsed_document.HasParseError())

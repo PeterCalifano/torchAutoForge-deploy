@@ -37,10 +37,11 @@ Expected console fields include `task=centroiding`, `image_size=[320,240]`,
 `output_shape=[1,2]`, `inference_ms`, and the decoded coordinate fields. Coordinate
 values depend on the model; the fixture does not define an accuracy expectation.
 
-Raw `.onnx` artifacts are also accepted. Runtime overrides remain `--targets`,
+The native CLI loads `.ptafmodel` manifests through facade dispatch and also
+accepts raw `.onnx` artifacts. Runtime overrides are `--targets`,
 `--device`, `--intra-op-threads`, `--inter-op-threads`, and `--no-fallback`.
-The native executable writes JSON directly using the embedded RapidJSON headers;
-Python and MATLAB are not needed. Image operations belong to the optional
+The native executable writes disk reports through the library's report writer.
+Image operations belong to the optional
 `autoforge_deploy::images` component; RapidJSON is private to
 `autoforge_deploy::inference_output`. TCLAP remains an application dependency.
 The compiled `centroiding_adapter` owns preprocessing and coordinate interpretation.
@@ -110,18 +111,18 @@ frame index, source filename, and `inference_ms` added. With output enabled,
 `predictions.json` contains:
 
 - `schema_version: 1`, `status: complete|incomplete`, and the requested model path;
-- resolved model/config paths, role, effective runtime, backend description,
+- resolved model/config paths, role, requested runtime settings, backend description,
   declarative pipeline names, and input/output tensor metadata;
 - actual preprocessing, input path/kind, selection count, and ordering;
 - an ordered `frames` array containing index, relative source filename, original
   dimensions, raw output name/shape/values, normalized/model/image coordinates,
   `inside_image`, inference duration, and relative overlay path or null.
 
-Runtime backend, artifact, and target enum values use the public enum integer
-values. The existing Python/MATLAB wrapper does not expose the runtime priority
-vector; `execution_target_priority` is null there. Native reports include the
-vector. The effective backend description and other exposed runtime settings are
-recorded in all three demos. No public facade change is introduced for reporting.
+New native reports use the serialized contract under `model`. Runtime backend,
+artifact, and target priority entries are names. Tensor descriptors include
+`location`. The backend description identifies the loaded backend.
+Python and MATLAB use integer backend and artifact fields and a null
+`execution_target_priority` in their reports.
 Native JPEG overlays follow the inference decoder's EXIF orientation handling;
 Python and MATLAB retain their existing image-decoding conventions.
 
@@ -136,8 +137,12 @@ fixed and non-recursive. Use a separate empty destination for each language/run.
 
 An initial valid incomplete report is written before loading the model. On a
 caught failure, processing stops and publication retains completed frame records
-with error stage, frame index/source, and message. Reports are replaced atomically
-on the same filesystem; unsupported atomic replacement fails explicitly.
+with error stage, frame index/source, and message. Native reports retain the
+loaded contract even if the model fails the centroiding contract check. Model,
+metadata, and overlay-directory errors have a null frame index and source. A
+failure after model loading exits with status 2. Invalid arguments exit with 1.
+Reports are replaced atomically on the same filesystem. Unsupported atomic
+replacement fails explicitly.
 Native and Python demos spool records to disk. MATLAB retains compact return
 records and also spools completed frames. On publication failure, the prior
 incomplete report and diagnostic files remain in the output directory.

@@ -18,6 +18,8 @@ namespace ptafdeploy::examples::centroiding_models
     infer::SFloatTensor PrepareImageTensor(const cv::Mat& grayscale_image,
                                            const infer::STensorDescriptor& input_info)
     {
+        // The 1/255 scale below assumes unsigned 8-bit samples, so other image types are
+        // rejected instead of being scaled to the wrong range.
         if (grayscale_image.empty() || grayscale_image.type() != CV_8UC1)
         {
             throw std::invalid_argument(
@@ -31,6 +33,8 @@ namespace ptafdeploy::examples::centroiding_models
                 "Centroiding expects one named float32 input with shape [N,1,H,W].");
         }
 
+        // The batch may be dynamic (-1) or 1; this adapter always sends one image. The channel
+        // count must be 1, and H and W must be concrete and fit in int, the type cv::Size uses.
         const bool supported_batch = input_info.shape[0] == -1 || input_info.shape[0] == 1;
         const bool supported_spatial_shape =
             input_info.shape[1] == 1 && input_info.shape[2] > 0 && input_info.shape[3] > 0 &&
@@ -54,6 +58,10 @@ namespace ptafdeploy::examples::centroiding_models
             resized_image = resized_image.clone();
         }
 
+        // With one channel, accessor index i is pixel (i / width, i % width) of the continuous
+        // buffer. The adapter copies every value into the returned tensor during the call, so
+        // the pointer does not outlive resized_image. Values become sample / 255 in [0, 1];
+        // swap_rb is false because there is one channel.
         const auto* pixels = resized_image.ptr<uint8_t>(0);
         return infer::MakeNchwFloatTensorFromHwcAccessor(
             input_info.name, static_cast<size_t>(height), static_cast<size_t>(width), 1U,
@@ -64,6 +72,7 @@ namespace ptafdeploy::examples::centroiding_models
                                    const cv::Size model_input_size,
                                    const cv::Size original_image_size)
     {
+        // The model returns one row [x, y] of normalized coordinates.
         if (output.shape != std::vector<int64_t>{1, 2})
         {
             throw std::invalid_argument(
@@ -75,6 +84,8 @@ namespace ptafdeploy::examples::centroiding_models
             throw std::invalid_argument("Centroid coordinate extents must be positive.");
         }
 
+        // Axis 1 holds the attributes; the default schema reads x from column 0 and y from
+        // column 1, with a score of one. The generic decoder returns one feature per row.
         infer::SFeatureRowSchema schema;
         schema.attribute_axis = 1;
         const std::vector<infer::SFeature2D> features = infer::DecodeFeatureRows(output, schema);
@@ -87,6 +98,11 @@ namespace ptafdeploy::examples::centroiding_models
         if (!std::isfinite(normalized.x) || !std::isfinite(normalized.y))
             throw std::invalid_argument("Centroid coordinates must be finite.");
 
+        // Coordinates have their origin at the upper-left image corner, x to the right and y
+        // down. A normalized value multiplies the full width or height, not width - 1, so
+        // (0.5, 0.5) maps to (160, 120) in a 320 x 240 image. Values outside [0, 1] are kept,
+        // not clamped. The three entries follow SCentroidResult: normalized, model-input
+        // pixels, original-image pixels.
         return {
             {normalized.x, normalized.y},
             {normalized.x * static_cast<double>(model_input_size.width),
@@ -97,6 +113,8 @@ namespace ptafdeploy::examples::centroiding_models
     }
     bool Inside(const SCentroidResult& p, cv::Size size)
     {
+        // Half-open bounds in original-image pixels: x == width is outside, so a normalized
+        // value of 1 lies outside the image.
         return p.original_image_pixels.x >= 0 && p.original_image_pixels.y >= 0 &&
                p.original_image_pixels.x < size.width && p.original_image_pixels.y < size.height;
     }
@@ -107,9 +125,14 @@ namespace ptafdeploy::examples::centroiding_models
         const auto point = [](const SCoordinate& p) -> J {
             return J::Object{{"x", p.x}, {"y", p.y}};
         };
+        // The first three members of SFrameRecord are index, source and inference_ms. The
+        // fields below are the centroiding part of the record; the Python and MATLAB demos
+        // write the same field names.
         auto raw = out::TensorValue(output);
         // Preserve the existing centroiding schema; the generic tensor API also includes dtype.
         std::get<J::Object>(raw.value).erase("dtype");
+        // generic_string writes forward slashes on every platform. An empty overlay path
+        // becomes JSON null.
         return {index,
                 source.generic_string(),
                 duration,
@@ -122,9 +145,12 @@ namespace ptafdeploy::examples::centroiding_models
                  {"overlay", overlay.empty() ? J{} : J{overlay}}}};
     }
     out::SRunMetadata RunMetadata(const fs::path& input, size_t count,
-                                  const infer::CModelFacade* model, const fs::path& requested_model)
+                                  const fs::path& requested_model)
     {
         out::SRunMetadata metadata;
+        // Built before the model loads. "model" stays null until main stores the loaded
+        // contract. The "preprocessing" entry describes PrepareImageTensor and must change
+        // with it.
         metadata.fields = {
             {"requested_model_path", requested_model.string()},
             {"input", J::Object{{"path", input.string()},
@@ -136,61 +162,32 @@ namespace ptafdeploy::examples::centroiding_models
                                         {"grayscale", "IMREAD_GRAYSCALE uint8"},
                                         {"resize", "bilinear"},
                                         {"scale", 1.0 / 255.0}}}};
-        if (model)
-        {
-            const auto c = model->GetContract();
-            const auto tensors = [](const std::vector<infer::STensorDescriptor>& infos) -> J
-            {
-                J::Array result;
-                for (const auto& info : infos)
-                {
-                    J::Array shape;
-                    for (auto extent : info.shape)
-                        shape.emplace_back(extent);
-                    result.emplace_back(J::Object{{"name", info.name},
-                                                  {"dtype", infer::ToString(info.dtype)},
-                                                  {"shape", std::move(shape)}});
-                }
-                return result;
-            };
-            J::Array priority;
-            for (auto target : c.runtime.execution_target_priority)
-                priority.emplace_back(static_cast<int>(target));
-            metadata.fields["model"] = J::Object{
-                {"artifact_path", c.artifact_path},
-                {"config_path", c.config_path},
-                {"task", model->GetRole()},
-                {"backend_detail", c.backend_detail},
-                {"preprocessing", c.preprocessing},
-                {"postprocessing", c.postprocessing},
-                {"inputs", tensors(c.inputs)},
-                {"outputs", tensors(c.outputs)},
-                {"runtime", J::Object{{"device_id", c.runtime.device_id},
-                                      {"intra_op_num_threads", c.runtime.intra_op_num_threads},
-                                      {"inter_op_num_threads", c.runtime.inter_op_num_threads},
-                                      {"allow_fallback", c.runtime.allow_fallback},
-                                      {"backend", static_cast<int>(c.runtime.backend)},
-                                      {"artifact", static_cast<int>(c.runtime.artifact)},
-                                      {"execution_target_priority", std::move(priority)},
-                                      {"enable_profiling", c.runtime.enable_profiling},
-                                      {"log_id", c.runtime.log_id},
-                                      {"tensorrt_optimization_profile_index",
-                                       c.runtime.tensorrt_optimization_profile_index}}}};
-        }
         return metadata;
     }
     void SaveOverlay(const fs::path& source, const fs::path& destination,
                      const SCentroidResult& result, cv::Size expected_size)
     {
+        // Decode the source again with its original samples instead of reusing the 8-bit
+        // grayscale inference image, so pixels outside the strokes keep their values. JPEG
+        // EXIF orientation follows the inference decoder.
         auto overlay = images::DecodeForOverlay(source);
+        // The centroid was mapped with the extent of the inference decode, so this decode
+        // must have the same extent.
         if (expected_size.width > 0 && expected_size.height > 0 && overlay.size() != expected_size)
             throw std::runtime_error("Overlay and inference image extents differ: " +
                                      source.string());
+        // SavePng writes 8-bit and 16-bit samples without conversion. Other depths fail
+        // instead of losing range.
         if (overlay.depth() != CV_8U && overlay.depth() != CV_16U)
             throw std::runtime_error("PNG overlays require uint8 or uint16 images");
         if (overlay.channels() == 1)
             overlay = images::Convert(overlay, cv::COLOR_GRAY2BGR);
+        // The crosshair uses the unclamped original-image coordinate. DrawCrosshair clips the
+        // strokes to the image, so a crosshair fully outside the image draws nothing.
         const cv::Point2d point{result.original_image_pixels.x, result.original_image_pixels.y};
+        // White is the maximum sample value for the depth. A wide black stroke under a narrow
+        // white stroke stays visible on dark and bright backgrounds. The fourth scalar entry
+        // is alpha, opaque for four-channel images.
         const double white = overlay.depth() == CV_16U ? 65535.0 : 255.0;
         images::DrawCrosshair(overlay, point, cv::Scalar(0, 0, 0, white), 19, 3);
         images::DrawCrosshair(overlay, point, cv::Scalar(white, white, white, white), 17, 1);

@@ -282,3 +282,32 @@ namespace ptafdeploy::utils::inference_output
         }
     }
 } // namespace ptafdeploy::utils::inference_output
+
+namespace ptafdeploy::inference
+{
+    std::string ReportStageName(const EReportStage stage)
+    {
+        switch (stage)
+        {
+        case EReportStage::model_load:
+            return "model_load";
+        case EReportStage::metadata:
+            return "metadata";
+        case EReportStage::output_directory:
+            return "output_directory";
+        case EReportStage::decode:
+            return "decode";
+        case EReportStage::preprocessing:
+            return "preprocessing";
+        case EReportStage::inference:
+            return "inference";
+        case EReportStage::decoding_output:
+            return "decoding_output";
+        case EReportStage::overlay:
+            return "overlay";
+        case EReportStage::report:
+            return "report";
+        }
+        throw std::invalid_argument("Unknown report stage");
+    }
+} // namespace ptafdeploy::inference

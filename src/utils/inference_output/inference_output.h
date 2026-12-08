@@ -9,6 +9,7 @@
 #include <inference/inference_common.h>
 #include <map>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -78,6 +79,13 @@ namespace ptafdeploy::utils::inference_output
      * @throws std::exception For IO, malformed JSON, duplicate keys, or invalid encoding.
      */
     [[nodiscard]] SJsonValue ReadJsonFile(const std::filesystem::path& path);
+
+    /** @brief Parse UTF-8 JSON text into an owned tree with exact 64-bit integers.
+     * @param text Complete JSON document.
+     * @return Owned value tree.
+     * @throws std::invalid_argument For malformed JSON, invalid encoding, or duplicate keys.
+     */
+    [[nodiscard]] SJsonValue ParseJson(std::string_view text);
 
     /** @brief Read and validate a version-one inference report, retaining incomplete status.
      * @param path Report file.
@@ -169,3 +177,27 @@ namespace ptafdeploy::utils::inference_output
         void Publish(bool complete, const SJsonValue& error = {});
     };
 } // namespace ptafdeploy::utils::inference_output
+
+namespace ptafdeploy::inference
+{
+    /** @brief Progress recorded when a report producer fails. */
+    enum class EReportStage
+    {
+        model_load,
+        metadata,
+        output_directory,
+        decode,
+        preprocessing,
+        inference,
+        decoding_output,
+        overlay,
+        report
+    };
+
+    /** @brief Return the report name of a processing stage.
+     * @param stage Stage at which the failure occurred.
+     * @return Name used in the JSON error object.
+     * @throws std::invalid_argument For an unknown stage.
+     */
+    [[nodiscard]] std::string ReportStageName(EReportStage stage);
+} // namespace ptafdeploy::inference

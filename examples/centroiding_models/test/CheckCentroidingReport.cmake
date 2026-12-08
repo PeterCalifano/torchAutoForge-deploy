@@ -1,0 +1,53 @@
+cmake_minimum_required(VERSION 3.21)
+
+string(RANDOM LENGTH 12 suffix)
+set(root "${CMAKE_CURRENT_BINARY_DIR}/centroiding-report-${suffix}")
+set(manifest "${TEST_DATA}/model_configs/cpu_tree_centroid.ptafmodel")
+
+function(RunCentroidingFromCli scenario expected_exit model input)
+  execute_process(COMMAND "${CLI}" "${model}" "${input}" --output "${root}/${scenario}" ${ARGN}
+    RESULT_VARIABLE result OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
+  if(NOT result STREQUAL "${expected_exit}")
+    message(SEND_ERROR "${scenario} exit ${result}, expected ${expected_exit}\n${stdout}${stderr}")
+  endif()
+  file(READ "${root}/${scenario}/predictions.json" report)
+  set(report "${report}" PARENT_SCOPE)
+  set(stdout "${stdout}" PARENT_SCOPE)
+endfunction()
+
+function(CheckReportField operation expected)
+  string(JSON actual ERROR_VARIABLE error ${operation} "${report}" ${ARGN})
+  if(NOT actual STREQUAL "${expected}")
+    message(SEND_ERROR "${ARGN} was '${actual}', expected '${expected}' (${error})")
+  endif()
+endfunction()
+
+RunCentroidingFromCli(complete 0 "${manifest}" "${FIXTURE}" --device 0)
+if(NOT stdout MATCHES "backend=[^\n]*requested_targets=cpu;")
+  message(SEND_ERROR "Missing the CPU target in stdout\n${stdout}")
+endif()
+CheckReportField(GET complete status)
+CheckReportField(TYPE OBJECT model)
+
+RunCentroidingFromCli(contract 2 "${TEST_DATA}/test_data/one_input_two_outputs.onnx" "${FIXTURE}"
+  --targets cpu --no-fallback --intra-op-threads 1 --inter-op-threads 1)
+CheckReportField(GET incomplete status)
+CheckReportField(GET z model outputs 1 name)
+CheckReportField(GET metadata error stage)
+CheckReportField(TYPE NULL error frame_index)
+CheckReportField(TYPE NULL error source)
+
+RunCentroidingFromCli(load 1 "${root}/missing.ptafmodel" "${FIXTURE}")
+CheckReportField(TYPE NULL model)
+CheckReportField(GET model_load error stage)
+CheckReportField(TYPE NULL error frame_index)
+CheckReportField(TYPE NULL error source)
+
+file(MAKE_DIRECTORY "${root}/frames")
+file(COPY_FILE "${FIXTURE}" "${root}/frames/frame1.png")
+file(WRITE "${root}/frames/frame2.png" "Unusable image")
+RunCentroidingFromCli(frame 2 "${manifest}" "${root}/frames")
+CheckReportField(GET decode error stage)
+CheckReportField(GET 1 error frame_index)
+CheckReportField(GET frame2.png error source)
+file(REMOVE_RECURSE "${root}")
