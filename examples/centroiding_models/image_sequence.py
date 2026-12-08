@@ -37,33 +37,27 @@ def select_frames(path: Path) -> list[Path]:
     return [Path(frames.get(index)) for index in range(frames.size())]
 
 
-def labels_directory(frame: Path, explicit: Path | None) -> Path:
-    """Return the directory with one YAML label per image stem.
+def require_labels_directory(labels_path: Path | None) -> Path:
+    """Return the directory given with ``--labels``.
+
+    Labels match images by file stem, so a labels folder found by searching could
+    belong to another dataset and still give plausible priors. The caller must name
+    the directory.
 
     Args:
-        frame: First selected image.
-        explicit: Directory given with ``--labels``, or None to search the dataset.
+        labels_path: Directory given with ``--labels``, or None.
 
     Returns:
-        The explicit directory, or ``labels/`` in the dataset root.
+        The labels directory.
 
     Raises:
-        ValueError: If the explicit path is not a directory or the dataset has no labels.
+        ValueError: If ``--labels`` is missing or is not a directory.
     """
-    if explicit is not None:
-        if not explicit.is_dir():
-            raise ValueError(f"Expected a YAML labels directory: {explicit}")
-        return explicit
-
-    # The dataset root is the parent of an images/ directory, else the directory of the
-    # images. Searching no higher keeps labels of a neighboring dataset out.
-    image_directory = frame.parent
-    is_images_folder = image_directory.name == "images"
-    dataset_root = image_directory.parent if is_images_folder else image_directory
-    labels = dataset_root / "labels"
-    if not labels.is_dir():
-        raise ValueError(f"No labels directory for {frame}. Supply one with --labels")
-    return labels
+    if labels_path is None:
+        raise ValueError("FiLM priors need --labels with one YAML label per image stem")
+    if not labels_path.is_dir():
+        raise ValueError(f"Expected a YAML labels directory for --labels: {labels_path}")
+    return labels_path
 
 
 def _read_label(directory: Path, frame: Path) -> dict[str, object]:

@@ -202,30 +202,29 @@ class TestNativeReport:
             assert report["status"] == "complete"
             assert "error" not in report
 
-    @pytest.mark.parametrize("labels_mode", ["sibling", "explicit", "missing"])
-    def test_native_report_film_sequence(self, tmp_path: Path, labels_mode: str) -> None:
+    @pytest.mark.parametrize("missing_label", [False, True])
+    def test_native_report_film_sequence(self, tmp_path: Path, missing_label: bool) -> None:
         """Check named FiLM results and per-stem priors with a real CPU model."""
         pytest.importorskip("yaml")
         dataset = tmp_path / "dataset"
         source = dataset / "images"
         source.mkdir(parents=True)
-        labels = tmp_path / "explicit" if labels_mode == "explicit" else dataset / "labels"
+        labels = tmp_path / "labels"
         labels.mkdir()
         Image.new("L", (8, 6), color=153).save(source / "frame10.png")
         Image.new("L", (8, 6), color=51).save(source / "frame2.png")
         _write_zenodo_label(labels / "frame2.yaml", 0.375, 0.125, 31622.776601683792)
-        if labels_mode != "missing":
+        if not missing_label:
             _write_zenodo_label(labels / "frame10.yml", 0.625, -0.25, 1.0e7)
 
         fixture = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
         model = fixture / "centroiding_film_prior.ptafmodel"
         output = tmp_path / "result"
-        arguments = [str(model), str(dataset), "--output", str(output)]
-        if labels_mode == "explicit":
-            arguments += ["--labels", str(labels)]
-        assert demo.main(arguments) == (1 if labels_mode == "missing" else 0)
+        arguments = [str(model), str(dataset), "--output", str(output), "--labels", str(labels)]
+        assert demo.main(arguments) == (1 if missing_label else 0)
 
         report = json.loads((output / "predictions.json").read_text())
+        assert report["input"]["labels_path"] == str(labels)
         first = report["frames"][0]
         assert first["source"] == "frame2.png"
         # The reference radius is halfway between the log bounds, giving 2 ** -0.85.
@@ -236,7 +235,7 @@ class TestNativeReport:
         assert first["raw_output"]["values"] == pytest.approx([0.2, 0.554784736])
         assert first["raw_centre_of_brightness"]["values"] == [0.375, 0.125]
         assert first["centre_of_brightness"]["image_pixels"] == {"x": 3.0, "y": 0.75}
-        if labels_mode == "missing":
+        if missing_label:
             assert len(report["frames"]) == 1
             assert report["error"]["source"] == "frame10.png"
             assert "No YAML label for frame10.png" in report["error"]["message"]
@@ -246,17 +245,13 @@ class TestNativeReport:
             assert second["prior_vector"] == [0.625, -0.25, 1.0]
             assert second["raw_output"]["values"] == pytest.approx([0.6, 1.0])
 
-    @pytest.mark.parametrize("image_folder", ["images", "."])
-    def test_native_report_film_ignores_labels_above_dataset(
-        self, tmp_path: Path, image_folder: str
-    ) -> None:
-        """Refuse priors from a labels directory beside the selected dataset."""
-        datasets = tmp_path / "datasets"
-        dataset = datasets / "setA"
-        image_dir = dataset / image_folder
+    def test_native_report_film_requires_labels(self, tmp_path: Path) -> None:
+        """Refuse a FiLM run without --labels even when the dataset has labels/."""
+        dataset = tmp_path / "dataset"
+        image_dir = dataset / "images"
         image_dir.mkdir(parents=True)
         Image.new("L", (8, 6), color=51).save(image_dir / "000001.png")
-        labels = datasets / "labels"
+        labels = dataset / "labels"
         labels.mkdir()
         _write_zenodo_label(labels / "000001.yaml", 0.375, 0.125, 31622.776601683792)
 
@@ -265,5 +260,8 @@ class TestNativeReport:
         output = tmp_path / "report"
         assert demo.main([str(model), str(dataset), "--output", str(output)]) == 1
         report = json.loads((output / "predictions.json").read_text(encoding="utf-8"))
+        assert report["model"]["task"] == "centroiding"
+        assert report["input"]["labels_path"] is None
         assert report["frames"] == []
-        assert "No labels directory" in report["error"]["message"]
+        assert report["error"]["stage"] == "metadata"
+        assert "--labels" in report["error"]["message"]

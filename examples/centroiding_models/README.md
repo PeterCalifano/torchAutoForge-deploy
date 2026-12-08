@@ -75,10 +75,9 @@ writer.
 ## Python FiLM inputs
 
 For FiLM, install PyYAML and put one `.yaml` or `.yml` file per selected frame
-under `labels/`, using the image stem as the file stem. The CLI looks for
-`labels/` only in the dataset root: the parent of an `images/` directory, or else
-the directory that holds the images. Use `--labels` to choose the directory
-explicitly. Plain inference runs without labels or PyYAML.
+in a labels directory, using the image stem as the file stem. FiLM needs
+`--labels` with that directory; the CLI does not search for labels. Plain
+inference runs without labels or PyYAML.
 
 For `dataset/images/frame2.png`, a Zenodo record in `dataset/labels/frame2.yaml`
 uses this layout:
@@ -92,7 +91,7 @@ image_labels:
 
 ```bash
 python examples/centroiding_models/run_centroiding.py film.ptafmodel dataset/ \
-  --output results-film/
+  --labels dataset/labels/ --output results-film/
 ```
 
 The FiLM model receives one image and a float32 `[1,3]` row containing phase in

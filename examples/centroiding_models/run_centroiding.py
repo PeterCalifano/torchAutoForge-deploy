@@ -61,7 +61,9 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> DemoOptions:
     parser.add_argument("image_path", metavar="input_path", type=Path)
     parser.add_argument("--output", type=Path, dest="output_path")
     parser.add_argument("--overlays", action="store_true")
-    parser.add_argument("--labels", type=Path, help="Per-image YAML labels directory for FiLM.")
+    parser.add_argument(
+        "--labels", type=Path, help="Per-image YAML labels directory, required for FiLM."
+    )
     parser.add_argument(
         "--target",
         choices=("manifest", "cpu", "cuda", "tensorrt"),
@@ -289,13 +291,16 @@ def _centroid_fields(result: CentroidResult, size: tuple[int, int]) -> dict[str,
     }
 
 
-def make_report_metadata(source: Path, count: int, requested_model: Path) -> dict[str, object]:
+def make_report_metadata(
+    source: Path, count: int, requested_model: Path, labels: Path | None
+) -> dict[str, object]:
     """Describe the selected input and preprocessing before model loading.
 
     Args:
         source: Supplied input location.
         count: Number of selected frames.
         requested_model: Supplied manifest or artifact path.
+        labels: Directory given with ``--labels``, or None.
 
     Returns:
         Report metadata whose model entry stays null until the model loads.
@@ -308,6 +313,7 @@ def make_report_metadata(source: Path, count: int, requested_model: Path) -> dic
             "kind": "directory" if source.is_dir() else "image",
             "ordering": "natural_filename",
             "selected_frame_count": count,
+            "labels_path": str(labels) if labels is not None else None,
         },
         "preprocessing": {
             "library": f"Pillow {PIL.__version__}",
@@ -370,7 +376,9 @@ def run_demo(options: DemoOptions) -> None:
     stage = None
     if output is not None:
         ptaf.PrepareReportOutput(str(output), str(options.image_path))
-        fields = make_report_metadata(options.image_path, len(frames), options.model_path)
+        fields = make_report_metadata(
+            options.image_path, len(frames), options.model_path, options.labels_path
+        )
         report = ptaf.CJsonReport(str(output), json.dumps(fields))
         stage = ptaf.EReportStage.model_load
 
@@ -388,7 +396,8 @@ def run_demo(options: DemoOptions) -> None:
         image_input, prior_input = _select_image_and_prior_inputs(contract)
         model_size = _image_input_size(image_input)
         if prior_input is not None:
-            label_dir = images.labels_directory(frames[0], options.labels_path)
+            label_dir = images.require_labels_directory(options.labels_path)
+            print(f"labels_path={label_dir}")
 
         if options.overlays:
             if output is None:
