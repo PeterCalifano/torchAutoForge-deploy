@@ -36,6 +36,33 @@ def select_frames(path: Path) -> list[Path]:
     return [Path(frames.get(index)) for index in range(frames.size())]
 
 
+def convert_to_grayscale(image: Image.Image) -> tuple[Image.Image, int]:
+    """Convert an open image to the grayscale samples used for inference.
+
+    Integer images keep their 16-bit depth as float samples. Other modes use
+    Pillow's L conversion, which applies palette colors and ignores alpha.
+
+    Args:
+        image: Pillow image open for decoding.
+
+    Returns:
+        Grayscale image and its full-intensity sample value: an L image with
+        255, or an F image with 65535.
+
+    Raises:
+        ValueError: If the image holds floating-point samples or integer
+            samples outside the unsigned 16-bit range.
+    """
+    if image.mode == "F":
+        raise ValueError("Floating-point images have no defined sample range. Use uint8 or uint16")
+    if image.mode.startswith("I"):
+        samples = np.asarray(image)
+        if samples.size and (samples.min() < 0 or samples.max() > 65535):
+            raise ValueError("Integer grayscale images must hold unsigned 16-bit samples")
+        return Image.fromarray(samples.astype(np.float32)), 65535
+    return image.convert("L"), 255
+
+
 def save_overlay(source: Path, destination: Path, x: float, y: float) -> None:
     """Save an overlay with naturally clipped contrasting crosshair strokes.
 

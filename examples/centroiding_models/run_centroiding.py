@@ -158,7 +158,7 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
 
 def prepare_image(
     model: ptaf.CModelFacade, image_path: Path
-) -> tuple[ptaf.SFloatTensor, tuple[int, int]]:
+) -> tuple[ptaf.STensorBuffer, tuple[int, int]]:
     """Decode, resize, and convert one image to a wrapper-owned NCHW tensor.
 
     Args:
@@ -170,6 +170,7 @@ def prepare_image(
 
     Raises:
         RuntimeError: If the input tensor contract is unsupported.
+        ValueError: If the source intensity range is unsupported.
     """
     input_info = model.GetInputDescriptor(0)
     shape = list(input_info.shape)
@@ -185,20 +186,12 @@ def prepare_image(
 
     height, width = int(shape[2]), int(shape[3])
     with Image.open(image_path) as source_image:
-        grayscale_image = source_image.convert("L")
-        original_size = grayscale_image.size
-        resized_image = grayscale_image.resize((width, height), Image.Resampling.BILINEAR)
-        hwc_values = np.asarray(resized_image, dtype=np.float32).reshape(-1)
+        original_size = source_image.size
+        grayscale, full_scale = images.convert_to_grayscale(source_image)
+        samples = np.asarray(grayscale.resize((width, height), Image.Resampling.BILINEAR))
 
-    tensor = ptaf.MakeNchwFloatTensorFromHwcFloat(
-        input_info.name,
-        hwc_values,
-        height,
-        width,
-        1,
-        1.0 / 255.0,
-        False,
-    )
+    values = np.multiply(samples, np.float32(1 / full_scale), dtype=np.float32).ravel()
+    tensor = ptaf.MakeTensorFromFloat32Vector(input_info.name, values, [1, 1, height, width])
     return tensor, original_size
 
 
@@ -247,7 +240,7 @@ def decode_centroid(
 
 def print_result(
     model: ptaf.CModelFacade,
-    input_tensor: ptaf.SFloatTensor,
+    input_tensor: ptaf.STensorBuffer,
     output_tensor: ptaf.SFloatTensor,
     original_size: tuple[int, int],
     result: CentroidResult,
@@ -263,8 +256,8 @@ def print_result(
     """
     print(f"task={model.GetRole()}")
     print(f"backend={model.GetBackendDetail()}")
-    print(f"input_name={input_tensor.name}")
-    print(f"input_shape={list(input_tensor.shape)}")
+    print(f"input_name={ptaf.GetTensorName(input_tensor)}")
+    print(f"input_shape={ptaf.GetTensorShapeInt64Vector(input_tensor).tolist()}")
     print(f"image_size={list(original_size)}")
     print(f"output_name={output_tensor.name}")
     print(f"output_shape={list(output_tensor.shape)}")
@@ -308,12 +301,16 @@ def run_demo(options: DemoOptions) -> None:
         for index, source in enumerate(frames):
             stage = "preprocessing"
             input_tensor, original_size = prepare_image(model, source)
+            inputs = ptaf.CTensorTuple()
+            inputs.append(input_tensor)
             stage = "inference"
             start = time.perf_counter()
-            output_tensor = model.InferSingleFloatTensor(input_tensor)
+            outputs = model.InferTensors(inputs)
             duration = (time.perf_counter() - start) * 1000.0
             stage = "decoding_output"
-            model_size = (int(input_tensor.shape[3]), int(input_tensor.shape[2]))
+            output_tensor = ptaf.MakeFloatTensorFromTensor(outputs.get(0))
+            input_shape = ptaf.GetTensorShapeInt64Vector(input_tensor)
+            model_size = (int(input_shape[3]), int(input_shape[2]))
             result = decode_centroid(output_tensor, model_size, original_size)
             print(f"frame.index={index}\nframe.source={source.name}\ninference_ms={duration}")
             print_result(model, input_tensor, output_tensor, original_size, result)

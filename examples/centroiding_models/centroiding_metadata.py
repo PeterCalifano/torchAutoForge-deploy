@@ -35,9 +35,10 @@ def metadata(
         },
         "preprocessing": {
             "library": f"Pillow {PIL.__version__}",
-            "grayscale": "L uint8",
+            "grayscale": "L uint8 or unsigned 16-bit grayscale resized in float",
             "resize": "bilinear",
             "scale": 1.0 / 255.0,
+            "uint16_scale": 1.0 / 65535.0,
         },
     }
     if model is not None:

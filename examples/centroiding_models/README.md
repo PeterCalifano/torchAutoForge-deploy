@@ -82,11 +82,11 @@ point, and equal natural keys compare by the complete original filename.
 For example, `frame02.png`, `frame2.png`, `frame10.png` occur in that order.
 Filenames must be valid Unicode; numeric sorting does not change frame contents.
 
-The model is loaded once. Each image is decoded, converted to unsigned 8-bit
-grayscale, resized bilinearly to the model extent, and scaled by `1/255` using the
-existing generic adapters. OpenCV, Pillow, and MATLAB retain their established
-grayscale/resize implementations; numerical equality across languages is not
-assumed. The report identifies the preprocessing implementation.
+The model is loaded once. Python converts each image to grayscale with Pillow, resizes it
+bilinearly to the model extent and sends a float32 NCHW tensor. Eight-bit input scales by
+`1/255`. Unsigned 16-bit grayscale resizes in float and scales by `1/65535`. Floating-point
+images fail because their intensity range is not defined. The native and MATLAB demos use
+their own 8-bit preprocessing.
 
 Coordinates have their origin at the upper-left image boundary, with x rightward
 and y downward. Normalized coordinates multiply width and height, not width-minus-one

@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -94,19 +95,22 @@ def test_single_load_and_partial_decode_failure(
     class FakeModel:
         """Expose only the facade calls needed by the sequence loop."""
 
-        def infer(self, _tensor: demo.ptaf.SFloatTensor) -> demo.ptaf.SFloatTensor:
-            return demo.ptaf.SFloatTensor("prediction", [1, 2], [0.5, 0.5])
+        def infer(self, _inputs: demo.ptaf.CTensorTuple) -> demo.ptaf.CTensorTuple:
+            outputs = demo.ptaf.CTensorTuple()
+            outputs.append(demo.ptaf.SFloatTensor("prediction", [1, 2], [0.5, 0.5]))
+            return outputs
 
-        InferSingleFloatTensor = infer
+        InferTensors = infer
 
     def load_model(options: demo.DemoOptions) -> FakeModel:
         loads.append(True)
         return FakeModel()
 
-    def prepare(model: FakeModel, path: Path) -> tuple[demo.ptaf.SFloatTensor, tuple[int, int]]:
+    def prepare(model: FakeModel, path: Path) -> tuple[demo.ptaf.STensorBuffer, tuple[int, int]]:
         with Image.open(path) as image:
             size = image.size
-        return demo.ptaf.SFloatTensor("image", [1, 1, 6, 8], [0.0] * 48), size
+        values = np.zeros(48, dtype=np.float32)
+        return demo.ptaf.MakeTensorFromFloat32Vector("image", values, [1, 1, 6, 8]), size
 
     monkeypatch.setattr(demo, "load_model", load_model)
     monkeypatch.setattr(demo, "prepare_image", prepare)
@@ -124,6 +128,59 @@ def test_single_load_and_partial_decode_failure(
     assert data["status"] == "incomplete"
     assert len(data["frames"]) == 1
     assert data["frames"][0]["centroid"]["image_pixels"] == {"x": 4.0, "y": 3.0}
+
+
+def test_cpu_typed_image_run(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Run the typed image path with the tracked CPU centroid fixture."""
+    source = tmp_path / "frame.png"
+    Image.new("L", (8, 6), color=51).save(source)
+    fixtures = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
+    model_path = fixtures / "cpu_tree_centroid.ptafmodel"
+    assert demo.main([str(model_path), str(source), "--target=cpu", "--device=0"]) == 0
+    stdout = capsys.readouterr().out
+    assert ";applied_ort_providers=cpu;" in stdout
+    assert "input_shape=[1, 1, 2, 2]" in stdout
+    assert "centroid.original_x_px=2\ncentroid.original_y_px=4.5\n" in stdout
+
+
+@pytest.fixture
+def image_model() -> SimpleNamespace:
+    """Supply the explicitly nonsquare metadata used by the sample checks."""
+    info = SimpleNamespace(
+        name="image", dtype=demo.ptaf.ETensorElementType.float32, shape=[1, 1, 2, 3]
+    )
+    return SimpleNamespace(GetInputDescriptor=lambda _: info)
+
+
+@pytest.mark.parametrize(
+    ("samples", "expected"),
+    [
+        (
+            np.array([[0, 128, 255], [153, 204, 51]], dtype=np.uint8),
+            [0.0, 0.5019608, 1.0, 0.6, 0.8, 0.2],
+        ),
+        (np.array([[0, 32768, 65535]], dtype=">u2"), [0.0, 0.50000763, 1.0] * 2),
+        (np.array([[0, 65535]], dtype=np.uint16), [0.0, 0.5, 1.0] * 2),
+    ],
+)
+def test_prepare_image_samples(
+    tmp_path: Path, image_model: SimpleNamespace, samples: np.ndarray, expected: list[float]
+) -> None:
+    """Check byte ordering, full-depth samples and the float interpolation midpoint."""
+    source = tmp_path / "samples.tiff"
+    Image.fromarray(samples).save(source)
+    tensor, _ = demo.prepare_image(image_model, source)
+    assert demo.ptaf.GetTensorShapeInt64Vector(tensor).tolist() == [1, 1, 2, 3]
+    values = demo.ptaf.GetTensorValuesFloat32Vector(tensor).tolist()
+    assert values == pytest.approx(expected, abs=1e-6)
+
+
+def test_prepare_image_rejects_float_range(tmp_path: Path, image_model: SimpleNamespace) -> None:
+    """Reject a floating-point image with no declared intensity range."""
+    source = tmp_path / "float.tiff"
+    Image.fromarray(np.array([[0.5]], dtype=np.float32)).save(source)
+    with pytest.raises(ValueError, match="Floating-point images have no defined sample range"):
+        demo.prepare_image(image_model, source)
 
 
 @pytest.mark.parametrize(
