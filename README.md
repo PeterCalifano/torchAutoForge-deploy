@@ -236,6 +236,10 @@ Use `CSelectedFramePaths(path)` to select frames without image support in
 Python and MATLAB. Call `size()` for the count and `get(index)` for a
 path as UTF-8 text. Indices start at zero.
 
+With `-D autoforge_deploy_ENABLE_INFERENCE_OUTPUT=ON`, the wrappers expose
+`CJsonReport` for native `predictions.json` reports. Pass metadata, frame fields,
+and errors as JSON text.
+
 Ordinary configuration does not modify the wrapper checkout. `./build_lib.sh -p`
 or `-m` uses the checked-out `lib/wrap` and does not fetch, advance, or
 initialize a submodule. Request checkout maintenance explicitly:

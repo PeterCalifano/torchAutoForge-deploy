@@ -49,9 +49,12 @@ The compiled `centroiding_adapter` owns preprocessing and coordinate interpretat
 ## Python and MATLAB
 
 Use an environment containing the generated `autoforge_deploy` Python wrapper,
-NumPy, and Pillow:
+NumPy, and Pillow. For disk reports and overlays, build the wrapper with
+`autoforge_deploy_ENABLE_INFERENCE_OUTPUT=ON`. The console-only command also
+works with the component disabled.
 
 ```bash
+python examples/centroiding_models/run_centroiding.py model.ptafmodel frames/
 python examples/centroiding_models/run_centroiding.py model.ptafmodel frames/ \
   --output results-python/ --overlays
 ```
@@ -65,9 +68,9 @@ stRun = RunCentroidingFacadeDemo("model.ptafmodel", "frames", ...
 ```
 
 MATLAB output publication requires its JVM for canonical paths and atomic file
-replacement. MATLAB returns the report-shaped run struct for either input mode. Its `frames`
-cell array retains compact records, not images. Both wrapper demos produce their
-own matching JSON reports using native language facilities.
+replacement. MATLAB returns the report-shaped run struct for either input mode.
+Its `frames` cell array retains compact frame records. Python uses the native report
+writer.
 
 ## Selection, image processing, and coordinates
 
@@ -118,11 +121,11 @@ frame index, source filename, and `inference_ms` added. With output enabled,
   dimensions, raw output name/shape/values, normalized/model/image coordinates,
   `inside_image`, inference duration, and relative overlay path or null.
 
-New native reports use the serialized contract under `model`. Runtime backend,
+The native and Python reports use the serialized contract under `model`. Runtime backend,
 artifact, and target priority entries are names. Tensor descriptors include
 `location`. The backend description identifies the loaded backend.
-Python and MATLAB use integer backend and artifact fields and a null
-`execution_target_priority` in their reports.
+MATLAB reports use integer backend and artifact fields and a null
+`execution_target_priority`.
 Native JPEG overlays follow the inference decoder's EXIF orientation handling;
 Python and MATLAB retain their existing image-decoding conventions.
 
@@ -137,10 +140,13 @@ fixed and non-recursive. Use a separate empty destination for each language/run.
 
 An initial valid incomplete report is written before loading the model. On a
 caught failure, processing stops and publication retains completed frame records
-with error stage, frame index/source, and message. Native reports retain the
-loaded contract even if the model fails the centroiding contract check. Model,
-metadata, and overlay-directory errors have a null frame index and source. A
-failure after model loading exits with status 2. Invalid arguments exit with 1.
+with error stage, frame index/source, and message. When overlays are requested,
+a frame is recorded after its overlay is written. Native reports retain the loaded
+contract even if the model fails the centroiding contract check. Model, metadata,
+and overlay-directory errors have a null frame index and source. The native CLI
+exits with 2 for failures after loading and with 1 for invalid arguments. Python
+exits with 1 on failure. If its wrapper lacks the report component, Python rejects
+`--output` before model loading or output directory creation.
 Reports are replaced atomically on the same filesystem. Unsupported atomic
 replacement fails explicitly.
 Native and Python demos spool records to disk. MATLAB retains compact return

@@ -487,7 +487,23 @@ endif()
 set(ANY_WRAPPER_ENABLED OFF)
 if(BUILD_AS_MAIN_PROJECT)
   set(LIBNAME_WRAP_TARGET ${project_name})
+  if(TARGET autoforge_deploy_inference_output)
+    # Keep optional report bindings outside the src/ autodiscovery root.
+    list(APPEND ${GTWRAP_INTERFACE_OPTION_NAME}
+      "${CMAKE_CURRENT_SOURCE_DIR}/wrap/inference_output.i")
+    if(BUILD_SHARED_LIBS)
+      list(APPEND ${GTWRAP_RUNTIME_DEPENDENCIES_OPTION_NAME} autoforge_deploy_inference_output)
+    endif()
+  endif()
   handle_gtwrappers() # You may also pass WRAP_INTERFACE_FILES variable to specify interface files, else autofetching is used
+
+  if(TARGET autoforge_deploy_inference_output AND TARGET "${${PROJECT_NAME}_PYTHON_WRAPPER_TARGET}")
+    target_link_libraries(${${PROJECT_NAME}_PYTHON_WRAPPER_TARGET}
+      PRIVATE autoforge_deploy_inference_output)
+  endif()
+  if(TARGET autoforge_deploy_inference_output AND TARGET ${project_name}_matlab_wrapper)
+    target_link_libraries(${project_name}_matlab_wrapper autoforge_deploy_inference_output)
+  endif()
 
   # Determine if any wrapper is enabled
   if (${GTWRAP_PYTHON_OPTION_NAME} OR ${GTWRAP_MATLAB_OPTION_NAME})

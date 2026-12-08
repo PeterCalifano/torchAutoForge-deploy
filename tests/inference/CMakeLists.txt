@@ -389,10 +389,11 @@ if(ENABLE_TESTS
       RESULT_VARIABLE _centroiding_python_imports ERROR_QUIET)
     if(_centroiding_python_imports EQUAL 0)
       if(NOT ENABLE_ORT)
-        set(_centroiding_filter -k "selection_and_collision or frame_paths")
+        set(_centroiding_filter -k "test_selection or frame_paths")
       elseif(NOT ENABLE_TENSORRT OR NOT EXISTS "$ENV{PTAFDEPLOY_TENSORRT_TEST_ENGINE}")
         set(_centroiding_filter -k "not raw_engine")
       endif()
+
       add_test(NAME ${LIB_NAMESPACE}_python_centroiding_sequence
         COMMAND ${CMAKE_COMMAND} -E env
           "PYTHONPATH=${PROJECT_BINARY_DIR}/python:$ENV{PYTHONPATH}"

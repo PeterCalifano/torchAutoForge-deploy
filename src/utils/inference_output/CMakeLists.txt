@@ -17,7 +17,9 @@ install(TARGETS autoforge_deploy_inference_output EXPORT autoforge_deploy_infere
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES inference_output.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${project_name}/utils/inference_output)
+target_sources(autoforge_deploy_inference_output PRIVATE report_wrapper_adapters.cpp)
+install(FILES inference_output.h report_wrapper_adapters.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${project_name}/utils/inference_output)
 install(EXPORT autoforge_deploy_inference_output FILE autoforge_deploy_inference_outputTargets.cmake
   NAMESPACE autoforge_deploy:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/${project_name})
 export(EXPORT autoforge_deploy_inference_output

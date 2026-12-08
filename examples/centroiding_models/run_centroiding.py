@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from collections.abc import Sequence
@@ -11,7 +12,6 @@ from pathlib import Path
 
 import autoforge_deploy as ptaf
 import image_sequence as images
-import inference_output as reports
 import numpy as np
 from centroiding_metadata import metadata
 from PIL import Image
@@ -278,107 +278,104 @@ def run_demo(options: DemoOptions) -> None:
     Raises:
         FileNotFoundError: If the model or image does not exist.
     """
+    output = options.output_path
+    if output is not None and not hasattr(ptaf, "CJsonReport"):
+        raise RuntimeError("--output requires autoforge_deploy_ENABLE_INFERENCE_OUTPUT=ON")
+
     frames = images.select_frames(options.image_path)
     report = None
-    if options.output_path is not None:
-        reports.prepare_output(options.output_path, options.image_path)
-        report = reports.Report(
-            options.output_path,
-            metadata(options.image_path, len(frames), requested_model=options.model_path),
-        )
-    index = None
-    source = None
-    stage = "model_load"
-    complete = False
+    stage = None
+    if output is not None:
+        ptaf.PrepareReportOutput(str(output), str(options.image_path))
+        fields = metadata(options.image_path, len(frames), options.model_path)
+        report = ptaf.CJsonReport(str(output), json.dumps(fields))
+        stage = ptaf.EReportStage.model_load
+
+    index = source = None
     try:
         model = load_model(options)
         if report is not None:
-            report.metadata = metadata(options.image_path, len(frames), model, options.model_path)
+            stage = ptaf.EReportStage.metadata
+            fields["model"] = json.loads(ptaf.SerializeModelContractJson(model.GetContract()))
+            report.setMetadataJson(json.dumps(fields))
         if options.overlays:
-            if options.output_path is None:
+            if output is None:
                 raise ValueError("--overlays requires --output")
-            (options.output_path / "overlays").mkdir()
+            stage = ptaf.EReportStage.output_directory
+            (output / "overlays").mkdir()
+
         for index, source in enumerate(frames):
-            stage = "preprocessing"
+            if report is not None:
+                stage = ptaf.EReportStage.preprocessing
             input_tensor, original_size = prepare_image(model, source)
             inputs = ptaf.CTensorTuple()
             inputs.append(input_tensor)
-            stage = "inference"
+            if report is not None:
+                stage = ptaf.EReportStage.inference
             start = time.perf_counter()
             outputs = model.InferTensors(inputs)
-            duration = (time.perf_counter() - start) * 1000.0
-            stage = "decoding_output"
+            inference_ms = (time.perf_counter() - start) * 1000.0
+            if report is not None:
+                stage = ptaf.EReportStage.decoding_output
             output_tensor = ptaf.MakeFloatTensorFromTensor(outputs.get(0))
             input_shape = ptaf.GetTensorShapeInt64Vector(input_tensor)
             model_size = (int(input_shape[3]), int(input_shape[2]))
             result = decode_centroid(output_tensor, model_size, original_size)
-            print(f"frame.index={index}\nframe.source={source.name}\ninference_ms={duration}")
+            print(f"frame.index={index}\nframe.source={source.name}\ninference_ms={inference_ms}")
             print_result(model, input_tensor, output_tensor, original_size, result)
+
             overlay = None
-            if options.overlays and options.output_path is not None:
-                stage = "overlay"
+            if options.overlays and output is not None:
+                stage = ptaf.EReportStage.overlay
                 overlay = f"overlays/{index:06d}_{source.stem}.png"
                 images.save_overlay(
-                    source,
-                    options.output_path / overlay,
-                    result.original_x_px,
-                    result.original_y_px,
+                    source, output / overlay, result.original_x_px, result.original_y_px
                 )
-            stage = "report"
             if report is not None:
-                report.append(
-                    {
-                        "index": index,
-                        "source": source.name,
-                        "image_size": {"width": original_size[0], "height": original_size[1]},
-                        "raw_output": {
-                            "name": output_tensor.name,
-                            "shape": list(output_tensor.shape),
-                            "values": [float(v) for v in output_tensor.values],
+                stage = ptaf.EReportStage.report
+                frame_fields = {
+                    "image_size": {"width": original_size[0], "height": original_size[1]},
+                    "raw_output": {
+                        "name": output_tensor.name,
+                        "shape": list(output_tensor.shape),
+                        "values": [float(value) for value in output_tensor.values],
+                    },
+                    "centroid": {
+                        "normalized": {"x": result.normalized_x, "y": result.normalized_y},
+                        "model_pixels": {
+                            "x": result.model_input_x_px,
+                            "y": result.model_input_y_px,
                         },
-                        "centroid": {
-                            "normalized": {"x": result.normalized_x, "y": result.normalized_y},
-                            "model_pixels": {
-                                "x": result.model_input_x_px,
-                                "y": result.model_input_y_px,
-                            },
-                            "image_pixels": {"x": result.original_x_px, "y": result.original_y_px},
-                            "inside_image": (
-                                0 <= result.original_x_px < original_size[0]
-                                and 0 <= result.original_y_px < original_size[1]
-                            ),
-                        },
-                        "inference_ms": duration,
-                        "overlay": overlay,
-                    }
-                )
-        index = None
-        source = None
-        stage = "report"
+                        "image_pixels": {"x": result.original_x_px, "y": result.original_y_px},
+                        "inside_image": (
+                            0 <= result.original_x_px < original_size[0]
+                            and 0 <= result.original_y_px < original_size[1]
+                        ),
+                    },
+                    "overlay": overlay,
+                }
+                report.appendFrame(index, source.name, inference_ms, json.dumps(frame_fields))
+
         if report is not None:
-            report.publish(True)
-        complete = True
+            index = source = None
+            stage = ptaf.EReportStage.report
+            report.publish(True, "null")
     except Exception as error:
         if report is not None:
+            failure = {
+                "stage": ptaf.ReportStageName(stage),
+                "frame_index": index,
+                "source": source.name if source is not None else None,
+                "message": str(error),
+            }
             try:
-                report.publish(
-                    False,
-                    {
-                        "stage": stage,
-                        "frame_index": index,
-                        "source": source.name if source else None,
-                        "message": str(error),
-                    },
-                )
-            except OSError as publication:
+                report.publish(False, json.dumps(failure))
+            except (OSError, RuntimeError, ValueError) as publication:
                 print(
-                    f"Report publication failed: {publication}; retained files in {report.root}",
+                    f"Report publication failed: {publication}; retained files in {output}",
                     file=sys.stderr,
                 )
         raise
-    finally:
-        if report is not None:
-            report.close(complete)
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

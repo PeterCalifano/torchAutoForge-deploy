@@ -199,7 +199,7 @@ namespace ptafdeploy::utils::inference_output
     }
 
     CReport::CReport(const fs::path& root, SRunMetadata initial)
-        : root_(root), metadata(std::move(initial))
+        : root_(fs::absolute(root)), metadata(std::move(initial))
     {
         if (!fs::is_directory(root_) || !fs::is_empty(root_))
             throw std::invalid_argument("Report requires an empty reserved directory");
