@@ -297,15 +297,17 @@ def _truth_fields(
 ) -> dict[str, object]:
     """Describe labelled points and available distances in source-image pixels."""
     fields: dict[str, object] = {}
-    for name, point, result in (
-        ("cof", labels.cof_px, prediction),
-        ("cob", labels.cob_px, brightness),
-    ):
-        if point is not None:
-            fields[f"ground_truth_{name}_px"] = {"x": point[0], "y": point[1]}
-            if result is not None:
-                result_px = (result.original_x_px, result.original_y_px)
-                fields[f"{name}_error_px"] = math.dist(result_px, point)
+    figure = labels.centre_of_figure_px
+    if figure is not None:
+        fields["ground_truth_cof_px"] = {"x": figure[0], "y": figure[1]}
+        predicted = (prediction.original_x_px, prediction.original_y_px)
+        fields["cof_error_px"] = math.dist(predicted, figure)
+    brightness_truth = labels.centre_of_brightness_px
+    if brightness_truth is not None:
+        fields["ground_truth_cob_px"] = {"x": brightness_truth[0], "y": brightness_truth[1]}
+        if brightness is not None:
+            predicted = (brightness.original_x_px, brightness.original_y_px)
+            fields["cob_error_px"] = math.dist(predicted, brightness_truth)
     return fields
 
 

@@ -16,8 +16,8 @@ class FrameLabels:
     """Optional model prior and truth in source-image pixels."""
 
     prior: tuple[float, float, float] | None
-    cof_px: tuple[float, float] | None
-    cob_px: tuple[float, float] | None
+    centre_of_figure_px: tuple[float, float] | None
+    centre_of_brightness_px: tuple[float, float] | None
 
 
 def select_frames(path: Path) -> list[Path]:
@@ -123,6 +123,16 @@ def _read_pixel_point(section: dict[str, object], name: str) -> tuple[float, flo
     return _read_finite_number(point[0], name), _read_finite_number(point[1], name)
 
 
+def _make_film_prior(
+    phase_rad: float, sun_rad: float, radius_m: float
+) -> tuple[float, float, float]:
+    """Return the FiLM prior row with the reference radius normalized."""
+    # Both datasets use the FiLM training normalization. It maps log(radius) from
+    # [100 m, 1e7 m] to [0, 1], clamps values outside, and raises the result to the
+    # power 0.85.
+    return phase_rad, sun_rad, ptaf.NormalizeLogFixedBounds(radius_m, 1.0e2, 1.0e7, 0.85)
+
+
 def read_frame_labels(directory: Path, frame: Path, *, require_prior: bool) -> FrameLabels | None:
     """Read the Zenodo or ABRAM YAML label of one frame.
 
@@ -146,41 +156,37 @@ def read_frame_labels(directory: Path, frame: Path, *, require_prior: bool) -> F
     if document is None:
         return None
 
+    prior = None
     if "image_labels" in document:
         geometry = _label_section(document, "image_labels")
-        cof = _read_pixel_point(geometry, "centre_of_figure_px")
-        cob = _read_pixel_point(geometry, "centre_of_brightness_px")
+        centre_of_figure = _read_pixel_point(geometry, "centre_of_figure_px")
+        centre_of_brightness = _read_pixel_point(geometry, "centre_of_brightness_px")
         if require_prior:
-            phase = _read_finite_number(geometry.get("phase_angle_rad"), "phase_angle_rad")
-            sun = _read_finite_number(
-                geometry.get("sun_direction_angle_in_C_rad"), "sun_direction_angle_in_C_rad"
-            )
-            radius = _read_finite_number(
-                geometry.get("target_reference_radius_m"), "target_reference_radius_m"
+            prior = _make_film_prior(
+                _read_finite_number(geometry.get("phase_angle_rad"), "phase_angle_rad"),
+                _read_finite_number(
+                    geometry.get("sun_direction_angle_in_C_rad"), "sun_direction_angle_in_C_rad"
+                ),
+                _read_finite_number(
+                    geometry.get("target_reference_radius_m"), "target_reference_radius_m"
+                ),
             )
     else:
         geometry = _label_section(document, "geometric")
-        cof = _read_pixel_point(geometry, "dCentreOfFigure")
-        cob = _read_pixel_point(geometry, "dCentreOfBrightness")
+        centre_of_figure = _read_pixel_point(geometry, "dCentreOfFigure")
+        centre_of_brightness = _read_pixel_point(geometry, "dCentreOfBrightness")
         if require_prior:
             auxiliary = _label_section(document, "auxiliary")
-            phase = math.radians(
-                _read_finite_number(auxiliary.get("dPhaseAngleInDeg"), "dPhaseAngleInDeg")
+            prior = _make_film_prior(
+                math.radians(
+                    _read_finite_number(auxiliary.get("dPhaseAngleInDeg"), "dPhaseAngleInDeg")
+                ),
+                _read_finite_number(
+                    auxiliary.get("dLightDirectionRadAngleFromX"), "dLightDirectionRadAngleFromX"
+                ),
+                _read_finite_number(geometry.get("dObjectReferenceSize"), "dObjectReferenceSize"),
             )
-            sun = _read_finite_number(
-                auxiliary.get("dLightDirectionRadAngleFromX"), "dLightDirectionRadAngleFromX"
-            )
-            radius = _read_finite_number(
-                geometry.get("dObjectReferenceSize"), "dObjectReferenceSize"
-            )
-
-    prior = None
-    if require_prior:
-        # Both datasets use the FiLM training normalization. It maps log(radius) from
-        # [100 m, 1e7 m] to [0, 1], clamps values outside, and raises the result to the
-        # power 0.85.
-        prior = (phase, sun, ptaf.NormalizeLogFixedBounds(radius, 1.0e2, 1.0e7, 0.85))
-    return FrameLabels(prior, cof, cob)
+    return FrameLabels(prior, centre_of_figure, centre_of_brightness)
 
 
 def convert_to_grayscale(image: Image.Image) -> tuple[Image.Image, int]:
