@@ -388,6 +388,16 @@ if(ENABLE_TESTS
     execute_process(COMMAND ${_python_build_info_executable} -B -c "import numpy, PIL, pytest"
       RESULT_VARIABLE _centroiding_python_imports ERROR_QUIET)
     if(_centroiding_python_imports EQUAL 0)
+      add_test(NAME ${LIB_NAMESPACE}_python_yolo_image
+        COMMAND ${CMAKE_COMMAND} -E env
+          "PYTHONPATH=${PROJECT_BINARY_DIR}/python:$ENV{PYTHONPATH}"
+          "LD_LIBRARY_PATH=${PROJECT_BINARY_DIR}/src:$ENV{LD_LIBRARY_PATH}"
+          "PYTHONDONTWRITEBYTECODE=1"
+          ${_python_build_info_executable} -m pytest -q -p no:cacheprovider
+          "${PROJECT_SOURCE_DIR}/examples/object_detection_yoloV7/test/test_yolo_image.py")
+      set_tests_properties(${LIB_NAMESPACE}_python_yolo_image PROPERTIES
+        LABELS "python;pytest" TIMEOUT 120)
+
       if(NOT ENABLE_ORT)
         set(_centroiding_filter -k "test_selection or frame_paths")
       elseif(NOT ENABLE_TENSORRT OR NOT EXISTS "$ENV{PTAFDEPLOY_TENSORRT_TEST_ENGINE}")

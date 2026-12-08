@@ -292,9 +292,23 @@ namespace ptafdeploy::inference
             // Vector storage comes from operator new, which aligns for float.
             const std::span<float> nchw_values(reinterpret_cast<float*>(output.storage.data()),
                                                value_count);
-            detail::WriteNchwFloatValuesFromHwcAccessor(
-                height, width, channels, scale, swap_rb,
-                [hwc_values](const size_t index) { return hwc_values[index]; }, nchw_values);
+            const auto value_at = [hwc_values](const size_t index) { return hwc_values[index]; };
+            // Give the compiler a constant channel stride for grayscale and RGB.
+            if (channels == 1U)
+            {
+                detail::WriteNchwFloatValuesFromHwcAccessor(height, width, 1U, scale, false,
+                                                            value_at, nchw_values);
+            }
+            else if (channels == 3U)
+            {
+                detail::WriteNchwFloatValuesFromHwcAccessor(height, width, 3U, scale, swap_rb,
+                                                            value_at, nchw_values);
+            }
+            else
+            {
+                detail::WriteNchwFloatValuesFromHwcAccessor(height, width, channels, scale, swap_rb,
+                                                            value_at, nchw_values);
+            }
             return output;
         }
     } // namespace

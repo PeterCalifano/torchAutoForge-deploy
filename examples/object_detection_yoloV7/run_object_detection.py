@@ -106,7 +106,7 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
     return model
 
 
-def prepare_image(model: ptaf.CModelFacade, image_path: Path) -> ptaf.SFloatTensor:
+def prepare_image(model: ptaf.CModelFacade, image_path: Path) -> ptaf.STensorBuffer:
     """Resize an RGB image and invoke shared HWC-to-NCHW preprocessing.
 
     Args:
@@ -136,20 +136,13 @@ def prepare_image(model: ptaf.CModelFacade, image_path: Path) -> ptaf.SFloatTens
         rgb_image = source_image.convert("RGB").resize((width, height), Image.Resampling.BILINEAR)
         hwc_values = np.asarray(rgb_image, dtype=np.uint8).reshape(-1)
 
-    return ptaf.MakeNchwFloatTensorFromHwcFloat(
-        input_info.name,
-        hwc_values,
-        height,
-        width,
-        3,
-        1.0 / 255.0,
-        False,
-    )
+    image = ptaf.MakeTensorFromUint8Vector(input_info.name, hwc_values, [height, width, 3])
+    return ptaf.MakeNchwFloat32TensorFromHwcTensor(input_info.name, image, 1.0 / 255.0, False)
 
 
 def print_detections(
     model: ptaf.CModelFacade,
-    input_tensor: ptaf.SFloatTensor,
+    input_tensor: ptaf.STensorBuffer,
     output_tensor: ptaf.SFloatTensor,
     detections: Sequence[ptaf.SDetection2D],
 ) -> None:
@@ -163,8 +156,8 @@ def print_detections(
     """
     print(f"task={model.GetRole()}")
     print(f"backend={model.GetBackendDetail()}")
-    print(f"input_name={input_tensor.name}")
-    print(f"input_shape={list(input_tensor.shape)}")
+    print(f"input_name={ptaf.GetTensorName(input_tensor)}")
+    print(f"input_shape={ptaf.GetTensorShapeInt64Vector(input_tensor).tolist()}")
     print(f"output_name={output_tensor.name}")
     print(f"output_shape={list(output_tensor.shape)}")
     print(f"detections={len(detections)}")
@@ -192,7 +185,10 @@ def run_demo(options: DemoOptions) -> None:
 
     model = load_model(options)
     input_tensor = prepare_image(model, options.image_path)
-    output_tensor = model.InferSingleFloatTensor(input_tensor)
+    inputs = ptaf.CTensorTuple()
+    inputs.append(input_tensor)
+    outputs = model.InferTensors(inputs)
+    output_tensor = ptaf.MakeFloatTensorFromTensor(outputs.get(0))
 
     output_shape = list(output_tensor.shape)
     if not output_shape or output_shape[-1] < 6:

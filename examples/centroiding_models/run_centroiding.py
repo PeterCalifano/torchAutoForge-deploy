@@ -227,8 +227,14 @@ def prepare_image(
         grayscale, full_scale = images.convert_to_grayscale(source_image)
         samples = np.asarray(grayscale.resize((width, height), Image.Resampling.BILINEAR))
 
-    values = np.multiply(samples, np.float32(1 / full_scale), dtype=np.float32).ravel()
-    tensor = ptaf.MakeTensorFromFloat32Vector(input_name, values, [1, 1, height, width])
+    # 8-bit frames go through the native converter, which scales and lays out the
+    # bytes faster than NumPy. 16-bit frames are scaled in NumPy.
+    if full_scale == 255:
+        image = ptaf.MakeTensorFromUint8Vector(input_name, samples.ravel(), [height, width])
+        tensor = ptaf.MakeNchwFloat32TensorFromHwcTensor(input_name, image, 1.0 / 255.0, False)
+    else:
+        values = np.multiply(samples, np.float32(1 / full_scale), dtype=np.float32).ravel()
+        tensor = ptaf.MakeTensorFromFloat32Vector(input_name, values, [1, 1, height, width])
     return tensor, original_size
 
 
