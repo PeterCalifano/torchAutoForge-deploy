@@ -1,5 +1,6 @@
 # Export this optional component independently from the core target set.
-add_library(autoforge_deploy_inference_output inference_output.cpp report_reader.cpp)
+add_library(autoforge_deploy_inference_output inference_output.cpp report_reader.cpp
+  report_wrapper_adapters.cpp)
 add_library(autoforge_deploy::inference_output ALIAS autoforge_deploy_inference_output)
 set_target_properties(autoforge_deploy_inference_output PROPERTIES
   EXPORT_NAME inference_output POSITION_INDEPENDENT_CODE ON)
@@ -17,7 +18,6 @@ install(TARGETS autoforge_deploy_inference_output EXPORT autoforge_deploy_infere
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-target_sources(autoforge_deploy_inference_output PRIVATE report_wrapper_adapters.cpp)
 install(FILES inference_output.h report_wrapper_adapters.h
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/${project_name}/utils/inference_output)
 install(EXPORT autoforge_deploy_inference_output FILE autoforge_deploy_inference_outputTargets.cmake

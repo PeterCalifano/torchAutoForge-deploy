@@ -173,6 +173,7 @@ class TestNativeReport:
         Image.fromarray(np.full((6, 8), 32768, dtype=np.uint16)).save(source / "frame1.png")
         if fail:
             (source / "frame2.png").write_bytes(b"not an image")
+            # Reuse an existing empty directory here; the passing run creates a new one.
             output.mkdir(parents=True)
 
         fixtures = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
@@ -181,8 +182,7 @@ class TestNativeReport:
         assert status == (1 if fail else 0)
 
         report = json.loads((output / "predictions.json").read_text())
-        model = report["model"]
-        assert model["task"] == "centroiding"
+        assert report["model"]["task"] == "centroiding"
 
         assert len(report["frames"]) == 1
         frame = report["frames"][0]

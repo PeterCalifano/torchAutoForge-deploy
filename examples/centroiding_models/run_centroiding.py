@@ -13,7 +13,7 @@ from pathlib import Path
 import autoforge_deploy as ptaf
 import image_sequence as images
 import numpy as np
-from centroiding_metadata import metadata
+import PIL
 from PIL import Image
 
 
@@ -289,6 +289,36 @@ def _centroid_fields(result: CentroidResult, size: tuple[int, int]) -> dict[str,
     }
 
 
+def make_report_metadata(source: Path, count: int, requested_model: Path) -> dict[str, object]:
+    """Describe the selected input and preprocessing before model loading.
+
+    Args:
+        source: Supplied input location.
+        count: Number of selected frames.
+        requested_model: Supplied manifest or artifact path.
+
+    Returns:
+        Report metadata whose model entry stays null until the model loads.
+    """
+    return {
+        "model": None,
+        "requested_model_path": str(requested_model),
+        "input": {
+            "path": str(source),
+            "kind": "directory" if source.is_dir() else "image",
+            "ordering": "natural_filename",
+            "selected_frame_count": count,
+        },
+        "preprocessing": {
+            "library": f"Pillow {PIL.__version__}",
+            "grayscale": "L uint8 or unsigned 16-bit grayscale resized in float",
+            "resize": "bilinear",
+            "scale": 1.0 / 255.0,
+            "uint16_scale": 1.0 / 65535.0,
+        },
+    }
+
+
 def print_result(
     model: ptaf.CModelFacade,
     input_tensor: ptaf.STensorBuffer,
@@ -334,11 +364,13 @@ def run_demo(options: DemoOptions) -> None:
         raise RuntimeError("--output requires autoforge_deploy_ENABLE_INFERENCE_OUTPUT=ON")
 
     frames = images.select_frames(options.image_path)
+    # The wrapper defines EReportStage only with the report component, so the stage is
+    # tracked only when a report is written. It names the step that was running on failure.
     report = None
     stage = None
     if output is not None:
         ptaf.PrepareReportOutput(str(output), str(options.image_path))
-        fields = metadata(options.image_path, len(frames), options.model_path)
+        fields = make_report_metadata(options.image_path, len(frames), options.model_path)
         report = ptaf.CJsonReport(str(output), json.dumps(fields))
         stage = ptaf.EReportStage.model_load
 
@@ -348,6 +380,7 @@ def run_demo(options: DemoOptions) -> None:
         contract = model.GetContract()
         if report is not None:
             stage = ptaf.EReportStage.metadata
+            # Replace the null model entry with the loaded contract before any check can fail.
             fields["model"] = json.loads(ptaf.SerializeModelContractJson(contract))
             report.setMetadataJson(json.dumps(fields))
 
@@ -429,6 +462,7 @@ def run_demo(options: DemoOptions) -> None:
         if report is not None:
             index = source = None
             stage = ptaf.EReportStage.report
+            # The JSON text "null" publishes a complete report without an error object.
             report.publish(True, "null")
     except Exception as error:
         if report is not None:

@@ -198,6 +198,8 @@ namespace ptafdeploy::utils::inference_output
         fs::create_directories(destination);
     }
 
+    // Store an absolute root so publication still works after the caller changes the
+    // working directory.
     CReport::CReport(const fs::path& root, SRunMetadata initial)
         : root_(fs::absolute(root)), metadata(std::move(initial))
     {
