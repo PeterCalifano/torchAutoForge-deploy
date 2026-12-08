@@ -57,3 +57,9 @@ Authoritative staged plan: `doc/development/autoforge_deploy_upgrade_plan.md`.
 - [ ] Enable GitHub Pages for the repository if not already enabled.
 - [ ] Add TensorRT dynamic-output allocator support if required by target engines.
 - [ ] Add TensorRT engine-building precision tooling only if this repo takes ownership of engine generation.
+- [ ] Move ABRAM and Zenodo label reading and the FiLM prior normalization to pyTorchAutoForge as
+  numpy-only modules, then use them in the Python centroiding example. Plan and the requirements
+  for pyTorchAutoForge work:
+  [doc/development/pytorchautoforge_data_handling_plan.md](doc/development/pytorchautoforge_data_handling_plan.md).
+- [ ] Make the C++ and MATLAB centroiding examples keep 16-bit frames and match the Python resize
+  when downscaling; see the related issues in the same plan.
