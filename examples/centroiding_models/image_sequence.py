@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from pathlib import Path
 
 import autoforge_deploy as ptaf
 import numpy as np
 from PIL import Image
+
+
+@dataclass(frozen=True)
+class FrameLabels:
+    """Optional model prior and truth in source-image pixels."""
+
+    prior: tuple[float, float, float] | None
+    cof_px: tuple[float, float] | None
+    cob_px: tuple[float, float] | None
 
 
 def select_frames(path: Path) -> list[Path]:
@@ -60,13 +70,17 @@ def require_labels_directory(labels_path: Path | None) -> Path:
     return labels_path
 
 
-def _read_label(directory: Path, frame: Path) -> dict[str, object]:
-    """Read the YAML document whose stem matches the selected frame."""
-    label = directory / f"{frame.stem}.yaml"
-    if not label.is_file():
-        label = label.with_suffix(".yml")
-    if not label.is_file():
-        raise ValueError(f"No YAML label for {frame.name} in {directory}")
+def _read_label(directory: Path, frame: Path, require_prior: bool) -> dict[str, object] | None:
+    """Read the unique YAML document whose stem matches the selected frame."""
+    candidates = (directory / f"{frame.stem}.yaml", directory / f"{frame.stem}.yml")
+    matches = [path for path in candidates if path.is_file()]
+    if len(matches) > 1:
+        raise ValueError(f"Ambiguous YAML labels for {frame.name} in {directory}")
+    if not matches:
+        if require_prior:
+            raise ValueError(f"No YAML label for {frame.name} in {directory}")
+        return None
+    label = matches[0]
 
     # Import PyYAML here so that Plain models run without it.
     try:
@@ -99,33 +113,74 @@ def _read_finite_number(value: object, field: str) -> float:
     return float(value)
 
 
-def load_prior_data(directory: Path, frame: Path) -> tuple[float, float, float]:
-    """Read the FiLM prior of one frame from its Zenodo YAML label.
+def _read_pixel_point(section: dict[str, object], name: str) -> tuple[float, float] | None:
+    """Read an optional x/y pair in source-image pixels."""
+    point = section.get(name)
+    if point is None:
+        return None
+    if not isinstance(point, list) or len(point) != 2:
+        raise ValueError(f"Label {name} must contain two pixel coordinates")
+    return _read_finite_number(point[0], name), _read_finite_number(point[1], name)
+
+
+def read_frame_labels(directory: Path, frame: Path, *, require_prior: bool) -> FrameLabels | None:
+    """Read the Zenodo or ABRAM YAML label of one frame.
 
     Args:
         directory: Directory with one YAML label per image stem.
         frame: Selected image whose stem names the label.
+        require_prior: Whether the label must exist and hold the FiLM prior fields.
 
     Returns:
-        Phase angle in radians, sun direction angle in radians, and the
-        reference radius normalized to [0, 1].
+        The optional centre-of-figure and centre-of-brightness points in source-image
+        pixels and, when required, the FiLM prior: phase angle in radians, sun direction
+        angle in radians, and the reference radius normalized to [0, 1]. None if the
+        frame has no label and the prior is not required.
 
     Raises:
-        ValueError: If the label is missing or malformed, or a value is not finite.
+        ValueError: If the label is missing when required, ambiguous or malformed, or a
+            value is not finite.
         RuntimeError: If PyYAML is not installed.
     """
-    labels = _label_section(_read_label(directory, frame), "image_labels")
-    phase = _read_finite_number(labels.get("phase_angle_rad"), "phase_angle_rad")
-    sun = _read_finite_number(
-        labels.get("sun_direction_angle_in_C_rad"), "sun_direction_angle_in_C_rad"
-    )
-    radius = _read_finite_number(
-        labels.get("target_reference_radius_m"), "target_reference_radius_m"
-    )
-    # FiLM training maps log(radius) from [100 m, 1e7 m] to [0, 1], clamps values outside,
-    # and raises the result to the power 0.85.
-    size = ptaf.NormalizeLogFixedBounds(radius, 1.0e2, 1.0e7, 0.85)
-    return phase, sun, size
+    document = _read_label(directory, frame, require_prior)
+    if document is None:
+        return None
+
+    if "image_labels" in document:
+        geometry = _label_section(document, "image_labels")
+        cof = _read_pixel_point(geometry, "centre_of_figure_px")
+        cob = _read_pixel_point(geometry, "centre_of_brightness_px")
+        if require_prior:
+            phase = _read_finite_number(geometry.get("phase_angle_rad"), "phase_angle_rad")
+            sun = _read_finite_number(
+                geometry.get("sun_direction_angle_in_C_rad"), "sun_direction_angle_in_C_rad"
+            )
+            radius = _read_finite_number(
+                geometry.get("target_reference_radius_m"), "target_reference_radius_m"
+            )
+    else:
+        geometry = _label_section(document, "geometric")
+        cof = _read_pixel_point(geometry, "dCentreOfFigure")
+        cob = _read_pixel_point(geometry, "dCentreOfBrightness")
+        if require_prior:
+            auxiliary = _label_section(document, "auxiliary")
+            phase = math.radians(
+                _read_finite_number(auxiliary.get("dPhaseAngleInDeg"), "dPhaseAngleInDeg")
+            )
+            sun = _read_finite_number(
+                auxiliary.get("dLightDirectionRadAngleFromX"), "dLightDirectionRadAngleFromX"
+            )
+            radius = _read_finite_number(
+                geometry.get("dObjectReferenceSize"), "dObjectReferenceSize"
+            )
+
+    prior = None
+    if require_prior:
+        # Both datasets use the FiLM training normalization. It maps log(radius) from
+        # [100 m, 1e7 m] to [0, 1], clamps values outside, and raises the result to the
+        # power 0.85.
+        prior = (phase, sun, ptaf.NormalizeLogFixedBounds(radius, 1.0e2, 1.0e7, 0.85))
+    return FrameLabels(prior, cof, cob)
 
 
 def convert_to_grayscale(image: Image.Image) -> tuple[Image.Image, int]:

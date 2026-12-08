@@ -72,12 +72,12 @@ replacement. MATLAB returns the report-shaped run struct for either input mode.
 Its `frames` cell array retains compact frame records. Python uses the native report
 writer.
 
-## Python FiLM inputs
+## Python priors and labels
 
 For FiLM, install PyYAML and put one `.yaml` or `.yml` file per selected frame
 in a labels directory, using the image stem as the file stem. FiLM needs
-`--labels` with that directory; the CLI does not search for labels. Plain
-inference runs without labels or PyYAML.
+`--labels` with that directory; the CLI does not search for labels. Two label
+files with the same selected stem are ambiguous and cause an error.
 
 For `dataset/images/frame2.png`, a Zenodo record in `dataset/labels/frame2.yaml`
 uses this layout:
@@ -87,6 +87,20 @@ image_labels:
   phase_angle_rad: 0.42
   sun_direction_angle_in_C_rad: -0.31
   target_reference_radius_m: 1320.0
+  centre_of_figure_px: [160.0, 120.0]
+  centre_of_brightness_px: [164.0, 118.0]
+```
+
+The same run accepts an ABRAM record with the following fields.
+
+```yaml
+auxiliary:
+  dPhaseAngleInDeg: 24.0
+  dLightDirectionRadAngleFromX: -0.31
+geometric:
+  dObjectReferenceSize: 1320.0
+  dCentreOfFigure: [160.0, 120.0]
+  dCentreOfBrightness: [164.0, 118.0]
 ```
 
 ```bash
@@ -98,7 +112,17 @@ The FiLM model receives one image and a float32 `[1,3]` row containing phase in
 radians, sun direction in radians, and log-normalized reference radius. The
 radius bounds are 100 and 10,000,000 metres, with exponent 0.85. The CLI uses the
 `prediction` output and includes the named `centre_of_brightness` when present.
-A missing label fails its frame and leaves the completed prefix in the report.
+ABRAM phase is converted from degrees to radians. Sun direction is already in
+radians in both datasets. A missing FiLM label fails its frame and leaves the
+completed prefix in the report.
+
+Truth coordinates are optional original-image pixel pairs. Python adds
+`ground_truth_cof_px` and `ground_truth_cob_px` for supplied points and
+`cof_error_px` or `cob_error_px` when the corresponding prediction exists.
+Each error is the Euclidean distance in pixels. All values used by the demo
+must be finite. Plain runs without labels or PyYAML. Use `--labels` with Plain
+to read optional truth, including directories with labels for only some frames.
+Plain accepts truth-only records without phase, sun direction or radius.
 
 ## Selection, image processing, and coordinates
 

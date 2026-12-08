@@ -265,3 +265,55 @@ class TestNativeReport:
         assert report["frames"] == []
         assert report["error"]["stage"] == "metadata"
         assert "--labels" in report["error"]["message"]
+
+    def test_native_report_film_abram(self, tmp_path: Path) -> None:
+        """Read an ABRAM prior and report independent pixel errors."""
+        pytest.importorskip("yaml")
+        source = tmp_path / "frame.png"
+        Image.new("L", (4, 8), color=51).save(source)
+        (tmp_path / "frame.yaml").write_text(
+            "auxiliary:\n  dPhaseAngleInDeg: 90\n  dLightDirectionRadAngleFromX: 0.75\n"
+            "geometric:\n  dObjectReferenceSize: 31622.776601683792\n"
+            "  dCentreOfFigure: [3.8, 0.438277888]\n  dCentreOfBrightness: [3.283185307, 2.0]\n"
+        )
+        abram = images.read_frame_labels(tmp_path, source, require_prior=True)
+        assert abram is not None
+        expected_prior = (1.5707963267948966, 0.75, 0.554784736)
+        assert abram.prior == pytest.approx(expected_prior)
+
+        fixture = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
+        model, output = fixture / "centroiding_film_prior.ptafmodel", tmp_path / "result"
+        assert (
+            demo.main([str(model), str(source), "--labels", str(tmp_path), "--output", str(output)])
+            == 0
+        )
+        [frame] = json.loads((output / "predictions.json").read_text())["frames"]
+        assert frame["prior_vector"] == pytest.approx(expected_prior)
+        assert frame["ground_truth_cob_px"] == {"x": 3.283185307, "y": 2.0}
+        assert frame["cob_error_px"] == pytest.approx(5.0, abs=1e-6)
+        assert frame["ground_truth_cof_px"] == {"x": 3.8, "y": 0.438277888}
+        assert frame["cof_error_px"] == pytest.approx(5.0, abs=1e-6)
+
+    def test_native_report_plain_sparse_truth(self, tmp_path: Path) -> None:
+        """Use a truth-only label on its matching image with a one-input model."""
+        pytest.importorskip("yaml")
+        source, labels = tmp_path / "images", tmp_path / "labels"
+        source.mkdir()
+        labels.mkdir()
+        for name in ("frame2.png", "frame10.png"):
+            Image.new("L", (8, 8), color=51).save(source / name)
+        (labels / "frame10.yml").write_text("geometric:\n  dCentreOfFigure: [5, 2]\n")
+
+        fixture = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
+        model, output = fixture / "cpu_tree_centroid.ptafmodel", tmp_path / "result"
+        assert (
+            demo.main([str(model), str(source), "--labels", str(labels), "--output", str(output)])
+            == 0
+        )
+        unlabeled, labeled = json.loads((output / "predictions.json").read_text())["frames"]
+        assert unlabeled["source"] == "frame2.png"
+        assert {"cof_error_px", "cob_error_px", "ground_truth_cof_px"}.isdisjoint(unlabeled)
+        assert labeled["source"] == "frame10.png"
+        assert labeled["ground_truth_cof_px"] == {"x": 5.0, "y": 2.0}
+        assert labeled["cof_error_px"] == pytest.approx(5.0)
+        assert {"prior_vector", "ground_truth_cob_px", "cob_error_px"}.isdisjoint(labeled)

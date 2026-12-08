@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from collections.abc import Sequence
@@ -291,6 +292,23 @@ def _centroid_fields(result: CentroidResult, size: tuple[int, int]) -> dict[str,
     }
 
 
+def _truth_fields(
+    labels: images.FrameLabels, prediction: CentroidResult, brightness: CentroidResult | None
+) -> dict[str, object]:
+    """Describe labelled points and available distances in source-image pixels."""
+    fields: dict[str, object] = {}
+    for name, point, result in (
+        ("cof", labels.cof_px, prediction),
+        ("cob", labels.cob_px, brightness),
+    ):
+        if point is not None:
+            fields[f"ground_truth_{name}_px"] = {"x": point[0], "y": point[1]}
+            if result is not None:
+                result_px = (result.original_x_px, result.original_y_px)
+                fields[f"{name}_error_px"] = math.dist(result_px, point)
+    return fields
+
+
 def make_report_metadata(
     source: Path, count: int, requested_model: Path, labels: Path | None
 ) -> dict[str, object]:
@@ -395,7 +413,10 @@ def run_demo(options: DemoOptions) -> None:
         # Check the contract after recording it, so a rejected model still appears in the report.
         image_input, prior_input = _select_image_and_prior_inputs(contract)
         model_size = _image_input_size(image_input)
-        if prior_input is not None:
+        # FiLM needs --labels for its prior. Plain reads labels only when --labels is
+        # given, for optional truth.
+        label_dir = None
+        if prior_input is not None or options.labels_path is not None:
             label_dir = images.require_labels_directory(options.labels_path)
             print(f"labels_path={label_dir}")
 
@@ -411,10 +432,15 @@ def run_demo(options: DemoOptions) -> None:
             input_tensor, original_size = prepare_image(image_input.name, model_size, source)
             inputs = ptaf.CTensorTuple()
             inputs.append(input_tensor)
+            labels = None
+            if label_dir is not None:
+                labels = images.read_frame_labels(
+                    label_dir, source, require_prior=prior_input is not None
+                )
             # A FiLM model also takes a [1,3] prior row read from this frame's label.
-            if prior_input is not None:
-                prior_values = images.load_prior_data(label_dir, source)
-                prior_vector = np.asarray(prior_values, dtype=np.float32)
+            prior_vector = None
+            if labels is not None and prior_input is not None:
+                prior_vector = np.asarray(labels.prior, dtype=np.float32)
                 inputs.append(
                     ptaf.MakeTensorFromFloat32Vector(prior_input.name, prior_vector, [1, 3])
                 )
@@ -459,13 +485,15 @@ def run_demo(options: DemoOptions) -> None:
                     "centroid": _centroid_fields(result, original_size),
                     "overlay": overlay,
                 }
-                if prior_input is not None:
+                if prior_vector is not None:
                     frame_fields["prior_vector"] = prior_vector.tolist()
                 if brightness is not None:
                     frame_fields["raw_centre_of_brightness"] = _tensor_fields(brightness_tensor)
                     frame_fields["centre_of_brightness"] = _centroid_fields(
                         brightness, original_size
                     )
+                if labels is not None:
+                    frame_fields.update(_truth_fields(labels, result, brightness))
                 report.appendFrame(index, source.name, inference_ms, json.dumps(frame_fields))
 
         if report is not None:
