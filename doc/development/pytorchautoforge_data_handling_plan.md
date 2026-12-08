@@ -1,6 +1,9 @@
 # Move dataset labels and prior normalization to pyTorchAutoForge
 
 Status: approved, not started. Recorded 2026-12-08.
+Statements about the Python example describe it at the end of the centroiding
+series that adds this note; some of them take effect in later commits of that
+series.
 
 The Python centroiding example reads dataset labels and computes the FiLM prior
 itself. Both belong to the datasets of pyTorchAutoForge, which trains the models.
@@ -94,7 +97,7 @@ plausible values without an error.
 | Zenodo | `image_labels` | `centre_of_figure_px`, `centre_of_brightness_px` | `[x, y]`, source image pixels |
 | ABRAM | `auxiliary` | `dPhaseAngleInDeg` | deg |
 | ABRAM | `auxiliary` | `dLightDirectionRadAngleFromX` | rad |
-| ABRAM | `geometric` | `dObjectReferenceSize` | see open questions |
+| ABRAM | `geometric` | `dObjectReferenceSize` | m, radius (see owner answers) |
 | ABRAM | `geometric` | `dCentreOfFigure`, `dCentreOfBrightness` | `[x, y]`, source image pixels |
 
 A document with `image_labels` is Zenodo; any other document is read as
@@ -269,9 +272,18 @@ These are separate changes in this repository:
   Enlarging differs by at most 1 level. The published 256x256 models need no
   resize.
 
-## Open questions
+## Owner answers, 2026-12-08
+
+The owner recalled these answers; nobody has checked them in the training code
+yet:
 
 - The Zenodo `target_reference_radius_m` and the ABRAM `dObjectReferenceSize`
-  go into the same normalization. Confirm that both are a radius in metres.
-- Confirm that training normalizes centroid labels as `x / W` and `y / H`
-  with no half-pixel offset, the convention the runtime uses.
+  are both a radius in metres. The comment of `PTAF_Datakey.REFERENCE_SIZE` in
+  `LabelsClasses.py` still says "diameter or radius"; correct it when the ABRAM
+  labels get strict reading.
+- Training normalized the centroid labels as `x / W` and `y / H`. No pixel
+  centre convention (half-pixel offset) was fixed when the current models were
+  trained. The runtime uses the same mapping. Fix one convention before
+  training new models and state it in the model contract.
+
+Check both in ml-based-centroiding and in `DatasetClasses.py` during step 1.
