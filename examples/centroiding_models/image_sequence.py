@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import autoforge_deploy as ptaf
@@ -34,6 +35,103 @@ def select_frames(path: Path) -> list[Path]:
             raise
         frames = ptaf.CSelectedFramePaths(str(nested))
     return [Path(frames.get(index)) for index in range(frames.size())]
+
+
+def labels_directory(frame: Path, explicit: Path | None) -> Path:
+    """Return the directory with one YAML label per image stem.
+
+    Args:
+        frame: First selected image.
+        explicit: Directory given with ``--labels``, or None to search the dataset.
+
+    Returns:
+        The explicit directory, or ``labels/`` in the dataset root.
+
+    Raises:
+        ValueError: If the explicit path is not a directory or the dataset has no labels.
+    """
+    if explicit is not None:
+        if not explicit.is_dir():
+            raise ValueError(f"Expected a YAML labels directory: {explicit}")
+        return explicit
+
+    # The dataset root is the parent of an images/ directory, else the directory of the
+    # images. Searching no higher keeps labels of a neighboring dataset out.
+    image_directory = frame.parent
+    is_images_folder = image_directory.name == "images"
+    dataset_root = image_directory.parent if is_images_folder else image_directory
+    labels = dataset_root / "labels"
+    if not labels.is_dir():
+        raise ValueError(f"No labels directory for {frame}. Supply one with --labels")
+    return labels
+
+
+def _read_label(directory: Path, frame: Path) -> dict[str, object]:
+    """Read the YAML document whose stem matches the selected frame."""
+    label = directory / f"{frame.stem}.yaml"
+    if not label.is_file():
+        label = label.with_suffix(".yml")
+    if not label.is_file():
+        raise ValueError(f"No YAML label for {frame.name} in {directory}")
+
+    # Import PyYAML here so that Plain models run without it.
+    try:
+        import yaml
+    except ImportError as error:
+        raise RuntimeError("Install PyYAML to read centroiding labels") from error
+
+    try:
+        document = yaml.safe_load(label.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise ValueError(f"Could not parse YAML label {label}: {error}") from error
+    if not isinstance(document, dict):
+        raise ValueError(f"Expected a mapping in YAML label {label}")
+    return document
+
+
+def _label_section(document: dict[str, object], name: str) -> dict[str, object]:
+    """Read a named mapping from the dataset schema."""
+    section = document.get(name)
+    if not isinstance(section, dict):
+        raise ValueError(f"Expected a {name} mapping")
+    return section
+
+
+def _read_finite_number(value: object, field: str) -> float:
+    """Read a finite numeric YAML scalar."""
+    # YAML true and false load as bool, which Python also accepts as int.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"Label {field} must be a finite number")
+    return float(value)
+
+
+def load_prior_data(directory: Path, frame: Path) -> tuple[float, float, float]:
+    """Read the FiLM prior of one frame from its Zenodo YAML label.
+
+    Args:
+        directory: Directory with one YAML label per image stem.
+        frame: Selected image whose stem names the label.
+
+    Returns:
+        Phase angle in radians, sun direction angle in radians, and the
+        reference radius normalized to [0, 1].
+
+    Raises:
+        ValueError: If the label is missing or malformed, or a value is not finite.
+        RuntimeError: If PyYAML is not installed.
+    """
+    labels = _label_section(_read_label(directory, frame), "image_labels")
+    phase = _read_finite_number(labels.get("phase_angle_rad"), "phase_angle_rad")
+    sun = _read_finite_number(
+        labels.get("sun_direction_angle_in_C_rad"), "sun_direction_angle_in_C_rad"
+    )
+    radius = _read_finite_number(
+        labels.get("target_reference_radius_m"), "target_reference_radius_m"
+    )
+    # FiLM training maps log(radius) from [100 m, 1e7 m] to [0, 1], clamps values outside,
+    # and raises the result to the power 0.85.
+    size = ptaf.NormalizeLogFixedBounds(radius, 1.0e2, 1.0e7, 0.85)
+    return phase, sun, size
 
 
 def convert_to_grayscale(image: Image.Image) -> tuple[Image.Image, int]:

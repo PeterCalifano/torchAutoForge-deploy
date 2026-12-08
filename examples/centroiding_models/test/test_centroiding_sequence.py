@@ -6,7 +6,6 @@ import json
 import os
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -59,15 +58,6 @@ def test_overlay_preserves_surrounding_pixels(tmp_path: Path) -> None:
     assert actual[32, 32] == 65535
 
 
-@pytest.fixture
-def image_model() -> SimpleNamespace:
-    """Supply the explicitly nonsquare metadata used by the sample checks."""
-    info = SimpleNamespace(
-        name="image", dtype=demo.ptaf.ETensorElementType.float32, shape=[1, 1, 2, 3]
-    )
-    return SimpleNamespace(GetInputDescriptor=lambda _: info)
-
-
 @pytest.mark.parametrize(
     ("samples", "expected"),
     [
@@ -79,24 +69,22 @@ def image_model() -> SimpleNamespace:
         (np.array([[0, 65535]], dtype=np.uint16), [0.0, 0.5, 1.0] * 2),
     ],
 )
-def test_prepare_image_samples(
-    tmp_path: Path, image_model: SimpleNamespace, samples: np.ndarray, expected: list[float]
-) -> None:
+def test_prepare_image_samples(tmp_path: Path, samples: np.ndarray, expected: list[float]) -> None:
     """Check byte ordering, full-depth samples and the float interpolation midpoint."""
     source = tmp_path / "samples.tiff"
     Image.fromarray(samples).save(source)
-    tensor, _ = demo.prepare_image(image_model, source)
+    tensor, _ = demo.prepare_image("image", (3, 2), source)
     assert demo.ptaf.GetTensorShapeInt64Vector(tensor).tolist() == [1, 1, 2, 3]
     values = demo.ptaf.GetTensorValuesFloat32Vector(tensor).tolist()
     assert values == pytest.approx(expected, abs=1e-6)
 
 
-def test_prepare_image_rejects_float_range(tmp_path: Path, image_model: SimpleNamespace) -> None:
+def test_prepare_image_rejects_float_range(tmp_path: Path) -> None:
     """Reject a floating-point image with no declared intensity range."""
     source = tmp_path / "float.tiff"
     Image.fromarray(np.array([[0.5]], dtype=np.float32)).save(source)
     with pytest.raises(ValueError, match="Floating-point images have no defined sample range"):
-        demo.prepare_image(image_model, source)
+        demo.prepare_image("image", (3, 2), source)
 
 
 @pytest.mark.parametrize(
@@ -159,6 +147,17 @@ def test_raw_engine_dispatch(tmp_path: Path) -> None:
     assert contract["runtime"]["allow_fallback"] is False
 
 
+def _write_zenodo_label(path: Path, phase_rad: float, sun_rad: float, radius_m: float) -> None:
+    """Write a Zenodo YAML label with the three FiLM prior fields."""
+    path.write_text(
+        "image_labels:\n"
+        f"  phase_angle_rad: {phase_rad}\n"
+        f"  sun_direction_angle_in_C_rad: {sun_rad}\n"
+        f"  target_reference_radius_m: {radius_m}\n",
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.skipif(not hasattr(demo.ptaf, "CJsonReport"), reason="requires CJsonReport")
 class TestNativeReport:
     """Exercise the optional native sequence report."""
@@ -202,3 +201,69 @@ class TestNativeReport:
         else:
             assert report["status"] == "complete"
             assert "error" not in report
+
+    @pytest.mark.parametrize("labels_mode", ["sibling", "explicit", "missing"])
+    def test_native_report_film_sequence(self, tmp_path: Path, labels_mode: str) -> None:
+        """Check named FiLM results and per-stem priors with a real CPU model."""
+        pytest.importorskip("yaml")
+        dataset = tmp_path / "dataset"
+        source = dataset / "images"
+        source.mkdir(parents=True)
+        labels = tmp_path / "explicit" if labels_mode == "explicit" else dataset / "labels"
+        labels.mkdir()
+        Image.new("L", (8, 6), color=153).save(source / "frame10.png")
+        Image.new("L", (8, 6), color=51).save(source / "frame2.png")
+        _write_zenodo_label(labels / "frame2.yaml", 0.375, 0.125, 31622.776601683792)
+        if labels_mode != "missing":
+            _write_zenodo_label(labels / "frame10.yml", 0.625, -0.25, 1.0e7)
+
+        fixture = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
+        model = fixture / "centroiding_film_prior.ptafmodel"
+        output = tmp_path / "result"
+        arguments = [str(model), str(dataset), "--output", str(output)]
+        if labels_mode == "explicit":
+            arguments += ["--labels", str(labels)]
+        assert demo.main(arguments) == (1 if labels_mode == "missing" else 0)
+
+        report = json.loads((output / "predictions.json").read_text())
+        first = report["frames"][0]
+        assert first["source"] == "frame2.png"
+        # The reference radius is halfway between the log bounds, giving 2 ** -0.85.
+        # The fixture returns prediction = [mean image value, normalized radius] and
+        # centre_of_brightness = [phase, sun direction]; the mean of 51 / 255 is 0.2.
+        assert first["prior_vector"] == pytest.approx([0.375, 0.125, 0.554784736])
+        assert first["raw_output"]["name"] == "prediction"
+        assert first["raw_output"]["values"] == pytest.approx([0.2, 0.554784736])
+        assert first["raw_centre_of_brightness"]["values"] == [0.375, 0.125]
+        assert first["centre_of_brightness"]["image_pixels"] == {"x": 3.0, "y": 0.75}
+        if labels_mode == "missing":
+            assert len(report["frames"]) == 1
+            assert report["error"]["source"] == "frame10.png"
+            assert "No YAML label for frame10.png" in report["error"]["message"]
+        else:
+            second = report["frames"][1]
+            assert second["source"] == "frame10.png"
+            assert second["prior_vector"] == [0.625, -0.25, 1.0]
+            assert second["raw_output"]["values"] == pytest.approx([0.6, 1.0])
+
+    @pytest.mark.parametrize("image_folder", ["images", "."])
+    def test_native_report_film_ignores_labels_above_dataset(
+        self, tmp_path: Path, image_folder: str
+    ) -> None:
+        """Refuse priors from a labels directory beside the selected dataset."""
+        datasets = tmp_path / "datasets"
+        dataset = datasets / "setA"
+        image_dir = dataset / image_folder
+        image_dir.mkdir(parents=True)
+        Image.new("L", (8, 6), color=51).save(image_dir / "000001.png")
+        labels = datasets / "labels"
+        labels.mkdir()
+        _write_zenodo_label(labels / "000001.yaml", 0.375, 0.125, 31622.776601683792)
+
+        fixture = Path(__file__).resolve().parents[3] / "tests/inference/model_configs"
+        model = fixture / "centroiding_film_prior.ptafmodel"
+        output = tmp_path / "report"
+        assert demo.main([str(model), str(dataset), "--output", str(output)]) == 1
+        report = json.loads((output / "predictions.json").read_text(encoding="utf-8"))
+        assert report["frames"] == []
+        assert "No labels directory" in report["error"]["message"]

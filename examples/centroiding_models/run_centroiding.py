@@ -27,6 +27,7 @@ class DemoOptions:
     device_id: int | None
     output_path: Path | None = None
     overlays: bool = False
+    labels_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,7 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> DemoOptions:
     parser.add_argument("image_path", metavar="input_path", type=Path)
     parser.add_argument("--output", type=Path, dest="output_path")
     parser.add_argument("--overlays", action="store_true")
+    parser.add_argument("--labels", type=Path, help="Per-image YAML labels directory for FiLM.")
     parser.add_argument(
         "--target",
         choices=("manifest", "cpu", "cuda", "tensorrt"),
@@ -81,6 +83,7 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> DemoOptions:
         device_id=parsed.device_id,
         output_path=parsed.output_path,
         overlays=parsed.overlays,
+        labels_path=parsed.labels,
     )
 
 
@@ -126,7 +129,6 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
 
     Raises:
         ValueError: If the artifact extension is unsupported.
-        RuntimeError: If the loaded model contract is not image-only centroiding.
     """
     model = ptaf.CModelFacade()
     extension = options.model_path.suffix.lower()
@@ -149,30 +151,43 @@ def load_model(options: DemoOptions) -> ptaf.CModelFacade:
     else:
         raise ValueError("Expected a .ptafmodel manifest or .onnx, .engine, or .plan artifact")
 
-    if model.GetContract().role != ptaf.EModelRole.centroiding:
-        raise RuntimeError("Centroiding requires task=centroiding")
-    if model.GetNumInputs() != 1 or model.GetNumOutputs() != 1:
-        raise RuntimeError("Centroiding requires exactly one input and one output")
     return model
 
 
-def prepare_image(
-    model: ptaf.CModelFacade, image_path: Path
-) -> tuple[ptaf.STensorBuffer, tuple[int, int]]:
-    """Decode, resize, and convert one image to a wrapper-owned NCHW tensor.
+def _select_image_and_prior_inputs(
+    contract: ptaf.SModelContract,
+) -> tuple[ptaf.STensorDescriptor, ptaf.STensorDescriptor | None]:
+    """Check the centroiding contract and return its image and optional prior inputs.
+
+    A Plain model has one image input and one output. A FiLM model adds a float32
+    prior row of three values and may add a ``centre_of_brightness`` output.
 
     Args:
-        model: Loaded single-input centroiding facade.
-        image_path: Image path understood by Pillow.
+        contract: Contract of the loaded model.
 
     Returns:
-        Prepared tensor and original ``(width, height)``.
+        Image input descriptor and FiLM prior descriptor, or None for Plain.
 
     Raises:
-        RuntimeError: If the input tensor contract is unsupported.
-        ValueError: If the source intensity range is unsupported.
+        RuntimeError: If the role, the port counts or the prior descriptor do not match.
     """
-    input_info = model.GetInputDescriptor(0)
+    if contract.role != ptaf.EModelRole.centroiding:
+        raise RuntimeError("Centroiding requires task=centroiding")
+    inputs = contract.inputs
+    if (len(inputs), len(contract.outputs)) not in ((1, 1), (2, 1), (2, 2)):
+        raise RuntimeError("Centroiding expects one image input with an optional FiLM prior")
+    if len(inputs) == 1:
+        return inputs[0], None
+
+    prior_input = inputs[1]
+    prior_shape = list(prior_input.shape)
+    if prior_input.dtype != ptaf.ETensorElementType.float32 or prior_shape not in ([-1, 3], [1, 3]):
+        raise RuntimeError("FiLM prior must be float32 with shape [-1,3] or [1,3]")
+    return inputs[0], prior_input
+
+
+def _image_input_size(input_info: ptaf.STensorDescriptor) -> tuple[int, int]:
+    """Validate the image contract and return its concrete width and height."""
     shape = list(input_info.shape)
     if (
         input_info.dtype != ptaf.ETensorElementType.float32
@@ -184,14 +199,33 @@ def prepare_image(
     ):
         raise RuntimeError("Centroiding expects float32 input [N,1,H,W] with concrete H/W")
 
-    height, width = int(shape[2]), int(shape[3])
+    return int(shape[3]), int(shape[2])
+
+
+def prepare_image(
+    input_name: str, model_size: tuple[int, int], image_path: Path
+) -> tuple[ptaf.STensorBuffer, tuple[int, int]]:
+    """Decode and resize one image as an owned float32 NCHW tensor.
+
+    Args:
+        input_name: Name of the validated image port.
+        model_size: Concrete model width and height.
+        image_path: Input image understood by Pillow.
+
+    Returns:
+        Prepared tensor and source width and height.
+
+    Raises:
+        ValueError: If the source intensity range is unsupported.
+    """
+    width, height = model_size
     with Image.open(image_path) as source_image:
         original_size = source_image.size
         grayscale, full_scale = images.convert_to_grayscale(source_image)
         samples = np.asarray(grayscale.resize((width, height), Image.Resampling.BILINEAR))
 
     values = np.multiply(samples, np.float32(1 / full_scale), dtype=np.float32).ravel()
-    tensor = ptaf.MakeTensorFromFloat32Vector(input_info.name, values, [1, 1, height, width])
+    tensor = ptaf.MakeTensorFromFloat32Vector(input_name, values, [1, 1, height, width])
     return tensor, original_size
 
 
@@ -203,7 +237,7 @@ def decode_centroid(
     """Decode and map one normalized wrapper output.
 
     Args:
-        output: Sole model output with concrete shape ``[1,2]``.
+        output: Model output with concrete shape ``[1,2]``.
         model_input_size: Model ``(width, height)``.
         original_size: Decoded image ``(width, height)``.
 
@@ -236,6 +270,23 @@ def decode_centroid(
         original_x_px=normalized_x * original_width,
         original_y_px=normalized_y * original_height,
     )
+
+
+def _tensor_fields(tensor: ptaf.SFloatTensor) -> dict[str, object]:
+    """Describe the named output tensor and its decoded float elements."""
+    return {"name": tensor.name, "shape": list(tensor.shape), "values": list(tensor.values)}
+
+
+def _centroid_fields(result: CentroidResult, size: tuple[int, int]) -> dict[str, object]:
+    """Describe normalized, model and source-image coordinates."""
+    return {
+        "normalized": {"x": result.normalized_x, "y": result.normalized_y},
+        "model_pixels": {"x": result.model_input_x_px, "y": result.model_input_y_px},
+        "image_pixels": {"x": result.original_x_px, "y": result.original_y_px},
+        "inside_image": (
+            0 <= result.original_x_px < size[0] and 0 <= result.original_y_px < size[1]
+        ),
+    }
 
 
 def print_result(
@@ -294,10 +345,18 @@ def run_demo(options: DemoOptions) -> None:
     index = source = None
     try:
         model = load_model(options)
+        contract = model.GetContract()
         if report is not None:
             stage = ptaf.EReportStage.metadata
-            fields["model"] = json.loads(ptaf.SerializeModelContractJson(model.GetContract()))
+            fields["model"] = json.loads(ptaf.SerializeModelContractJson(contract))
             report.setMetadataJson(json.dumps(fields))
+
+        # Check the contract after recording it, so a rejected model still appears in the report.
+        image_input, prior_input = _select_image_and_prior_inputs(contract)
+        model_size = _image_input_size(image_input)
+        if prior_input is not None:
+            label_dir = images.labels_directory(frames[0], options.labels_path)
+
         if options.overlays:
             if output is None:
                 raise ValueError("--overlays requires --output")
@@ -307,9 +366,16 @@ def run_demo(options: DemoOptions) -> None:
         for index, source in enumerate(frames):
             if report is not None:
                 stage = ptaf.EReportStage.preprocessing
-            input_tensor, original_size = prepare_image(model, source)
+            input_tensor, original_size = prepare_image(image_input.name, model_size, source)
             inputs = ptaf.CTensorTuple()
             inputs.append(input_tensor)
+            # A FiLM model also takes a [1,3] prior row read from this frame's label.
+            if prior_input is not None:
+                prior_values = images.load_prior_data(label_dir, source)
+                prior_vector = np.asarray(prior_values, dtype=np.float32)
+                inputs.append(
+                    ptaf.MakeTensorFromFloat32Vector(prior_input.name, prior_vector, [1, 3])
+                )
             if report is not None:
                 stage = ptaf.EReportStage.inference
             start = time.perf_counter()
@@ -317,12 +383,24 @@ def run_demo(options: DemoOptions) -> None:
             inference_ms = (time.perf_counter() - start) * 1000.0
             if report is not None:
                 stage = ptaf.EReportStage.decoding_output
-            output_tensor = ptaf.MakeFloatTensorFromTensor(outputs.get(0))
-            input_shape = ptaf.GetTensorShapeInt64Vector(input_tensor)
-            model_size = (int(input_shape[3]), int(input_shape[2]))
+            # A Plain model has a single output. FiLM outputs are looked up by name
+            # because the model contract does not fix their order.
+            prediction = outputs.get(0) if prior_input is None else outputs.getByName("prediction")
+            output_tensor = ptaf.MakeFloatTensorFromTensor(prediction)
             result = decode_centroid(output_tensor, model_size, original_size)
+            # Decode the optional FiLM centre of brightness into the same coordinates.
+            brightness = None
+            if prior_input is not None and outputs.contains("centre_of_brightness"):
+                brightness_tensor = ptaf.MakeFloatTensorFromTensor(
+                    outputs.getByName("centre_of_brightness")
+                )
+                brightness = decode_centroid(brightness_tensor, model_size, original_size)
+
             print(f"frame.index={index}\nframe.source={source.name}\ninference_ms={inference_ms}")
             print_result(model, input_tensor, output_tensor, original_size, result)
+            if brightness is not None:
+                print(f"centre_of_brightness.original_x_px={brightness.original_x_px:.9g}")
+                print(f"centre_of_brightness.original_y_px={brightness.original_y_px:.9g}")
 
             overlay = None
             if options.overlays and output is not None:
@@ -335,25 +413,17 @@ def run_demo(options: DemoOptions) -> None:
                 stage = ptaf.EReportStage.report
                 frame_fields = {
                     "image_size": {"width": original_size[0], "height": original_size[1]},
-                    "raw_output": {
-                        "name": output_tensor.name,
-                        "shape": list(output_tensor.shape),
-                        "values": [float(value) for value in output_tensor.values],
-                    },
-                    "centroid": {
-                        "normalized": {"x": result.normalized_x, "y": result.normalized_y},
-                        "model_pixels": {
-                            "x": result.model_input_x_px,
-                            "y": result.model_input_y_px,
-                        },
-                        "image_pixels": {"x": result.original_x_px, "y": result.original_y_px},
-                        "inside_image": (
-                            0 <= result.original_x_px < original_size[0]
-                            and 0 <= result.original_y_px < original_size[1]
-                        ),
-                    },
+                    "raw_output": _tensor_fields(output_tensor),
+                    "centroid": _centroid_fields(result, original_size),
                     "overlay": overlay,
                 }
+                if prior_input is not None:
+                    frame_fields["prior_vector"] = prior_vector.tolist()
+                if brightness is not None:
+                    frame_fields["raw_centre_of_brightness"] = _tensor_fields(brightness_tensor)
+                    frame_fields["centre_of_brightness"] = _centroid_fields(
+                        brightness, original_size
+                    )
                 report.appendFrame(index, source.name, inference_ms, json.dumps(frame_fields))
 
         if report is not None:

@@ -3,7 +3,7 @@
 These demos accept an ordinary image file or a directory of images and run
 independent, batch-one inference through `CModelFacade`. The model receives one
 float32 image tensor `[1,1,H,W]` and produces normalized `[x,y]` in `[1,2]`.
-Models with a prior-vector input, including FiLM models, require a separate adapter.
+The Python example also supports FiLM models with an image and a prior-vector input.
 The word `plain` remains in architecture and checkpoint identifiers.
 
 ## Native application
@@ -71,6 +71,35 @@ MATLAB output publication requires its JVM for canonical paths and atomic file
 replacement. MATLAB returns the report-shaped run struct for either input mode.
 Its `frames` cell array retains compact frame records. Python uses the native report
 writer.
+
+## Python FiLM inputs
+
+For FiLM, install PyYAML and put one `.yaml` or `.yml` file per selected frame
+under `labels/`, using the image stem as the file stem. The CLI looks for
+`labels/` only in the dataset root: the parent of an `images/` directory, or else
+the directory that holds the images. Use `--labels` to choose the directory
+explicitly. Plain inference runs without labels or PyYAML.
+
+For `dataset/images/frame2.png`, a Zenodo record in `dataset/labels/frame2.yaml`
+uses this layout:
+
+```yaml
+image_labels:
+  phase_angle_rad: 0.42
+  sun_direction_angle_in_C_rad: -0.31
+  target_reference_radius_m: 1320.0
+```
+
+```bash
+python examples/centroiding_models/run_centroiding.py film.ptafmodel dataset/ \
+  --output results-film/
+```
+
+The FiLM model receives one image and a float32 `[1,3]` row containing phase in
+radians, sun direction in radians, and log-normalized reference radius. The
+radius bounds are 100 and 10,000,000 metres, with exponent 0.85. The CLI uses the
+`prediction` output and includes the named `centre_of_brightness` when present.
+A missing label fails its frame and leaves the completed prefix in the report.
 
 ## Selection, image processing, and coordinates
 
@@ -141,8 +170,8 @@ fixed and non-recursive. Use a separate empty destination for each language/run.
 An initial valid incomplete report is written before loading the model. On a
 caught failure, processing stops and publication retains completed frame records
 with error stage, frame index/source, and message. When overlays are requested,
-a frame is recorded after its overlay is written. Native reports retain the loaded
-contract even if the model fails the centroiding contract check. Model, metadata,
+a frame is recorded after its overlay is written. Native and Python reports retain
+the loaded contract even if the model fails the centroiding contract check. Model, metadata,
 and overlay-directory errors have a null frame index and source. The native CLI
 exits with 2 for failures after loading and with 1 for invalid arguments. Python
 exits with 1 on failure. If its wrapper lacks the report component, Python rejects
@@ -172,7 +201,7 @@ ctest --test-dir build -R python_centroiding_sequence --output-on-failure
 
 The separate `testFilmCentroidingOnnx.cpp` regression test exercises an external
 FiLM artifact with `image` and `prior_vector` inputs and `prediction` and
-`centre_of_brightness` outputs. It does not extend the image-only demo contract.
+`centre_of_brightness` outputs. The native demo accepts image-only models.
 Set `PTAFDEPLOY_FILM_CENTROIDING_ONNX` to the compatible ONNX artifact and run:
 
 ```bash
