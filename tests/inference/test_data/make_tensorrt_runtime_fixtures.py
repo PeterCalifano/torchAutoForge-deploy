@@ -36,6 +36,21 @@ def _populate_network(
         copy.allowed_formats = 1 << int(trt.TensorFormat.LINEAR)
         config.set_flag(trt.BuilderFlag.FP16)
 
+    elif kind == "mixed_size_outputs":
+        values = network.add_input("values", trt.float32, (-1, 1))
+        offsets = network.add_input("offsets", trt.float32, (1, 1024))
+        wide = network.add_elementwise(values, offsets, trt.ElementWiseOperation.SUM).get_output(0)
+        wide.name = "wide"
+        network.mark_output(wide)
+        first_offsets = network.add_slice(offsets, (0, 0), (1, 2), (1, 1)).get_output(0)
+        copy = network.add_cast(first_offsets, trt.int32).get_output(0)
+        copy.name = "count_copy"
+        network.mark_output(copy)
+        profile = builder.create_optimization_profile()
+        profile.set_shape("values", (0, 1), (801, 1), (1025, 1))
+        if config.add_optimization_profile(profile) < 0:
+            raise RuntimeError("TensorRT rejected the mixed_size_outputs optimization profile")
+
     else:
         values = network.add_input("values", trt.float32, (-1,))
         as_row = network.add_shuffle(values)
@@ -65,7 +80,7 @@ def main() -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     logger = trt.Logger(trt.Logger.WARNING)
-    for kind in ("dense_sum", "packed_input", "nonzero"):
+    for kind in ("dense_sum", "packed_input", "nonzero", "mixed_size_outputs"):
         builder = trt.Builder(logger)
         network = builder.create_network(0)
         config = builder.create_builder_config()

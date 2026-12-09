@@ -11,9 +11,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <span>
 #include <string>
 #include <vector>
@@ -184,6 +186,52 @@ TEST_CASE("TensorRT stays usable after the allocation limit refuses an output",
         "Native allocation refused for TensorRT device buffer: requested_bytes=131072, "
         "max_allocation_bytes=100000");
     RequireNonZero(output_limited, kFewNonZero, {1, 3, 5}, {1, 5});
+}
+
+TEST_CASE("TensorRT owns mixed-size outputs across reuse and reload", "[inference][tensorrt]")
+{
+    auto options = MakeOptions(0);
+    options.max_allocation_bytes = 4'000'000;
+    CBackend backend(FixturePath("mixed_size_outputs.engine"), options);
+    const infer::SFloatTensor offsets{"offsets", {1, 1024}, std::vector<float>(1024, 2.0F)};
+
+    const auto infer_outputs = [&](const int64_t rows, const float input)
+    {
+        const infer::SFloatTensor values{
+            "values", {rows, 1}, std::vector<float>(static_cast<size_t>(rows), input)};
+        return backend.Infer({infer::MakeTensorView(values), infer::MakeTensorView(offsets)});
+    };
+    const auto require_wide = [](const std::vector<infer::STensorBuffer>& outputs,
+                                 const int64_t rows, const float expected)
+    {
+        const auto& wide = FindOutput(outputs, "wide");
+        REQUIRE(wide.descriptor.shape == std::vector<int64_t>{rows, 1024});
+        const auto values = infer::GetTensorValues<float>(wide);
+        REQUIRE(std::ranges::count(values, expected) == std::ssize(values));
+    };
+
+    auto first = infer_outputs(800, 1.0F);
+    const auto second = infer_outputs(800, 2.0F);
+    const auto counts = infer::GetTensorValues<int32_t>(FindOutput(second, "count_copy"));
+    REQUIRE(std::ranges::equal(counts, std::array{2, 2}));
+    require_wide(first, 800, 3.0F);
+    for (auto& output : first)
+    {
+        output.storage.front() ^= std::byte{1};
+    }
+    require_wide(second, 800, 4.0F);
+
+    require_wide(infer_outputs(1, 3.0F), 1, 5.0F);
+    require_wide(infer_outputs(0, 0.0F), 0, 0.0F);
+    require_wide(infer_outputs(900, 4.0F), 900, 6.0F);
+    REQUIRE_THROWS_WITH(infer_outputs(1025, 5.0F),
+                        "Native allocation refused for owned tensor buffer: "
+                        "requested_bytes=4198400, max_allocation_bytes=4000000");
+    require_wide(infer_outputs(800, 6.0F), 800, 8.0F);
+
+    backend.LoadModel(FixturePath("dense_sum.engine"), options);
+    RequireSum(backend, kLeft, kRight, kSum);
+    require_wide(second, 800, 4.0F);
 }
 
 TEST_CASE("TensorRT runs an input that fits only optimization profile 1", "[inference][tensorrt]")

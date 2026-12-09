@@ -8,6 +8,7 @@
 #include <inference/inference_build_info.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -422,6 +423,11 @@ namespace ptafdeploy::inference::tensorrt
             std::exception_ptr failure_{};
         };
 
+        // Map outputs at least as large as the YOLO26n-seg mask prototypes (1x32x160x160
+        // float32). Mapping them cut the warmed YOLO latency on the Jetson; smaller outputs
+        // were not measured.
+        constexpr size_t kMappedOutputMinBytes = 3'276'800;
+
         /** @brief Per-engine storage for one IO tensor, reused across calls. */
         struct STensorBinding
         {
@@ -429,6 +435,45 @@ namespace ptafdeploy::inference::tensorrt
             CDeviceBuffer device_buffer{};
             // The context keeps the allocator's address across calls.
             std::unique_ptr<COutputAllocator> output_allocator{};
+            std::unique_ptr<std::byte, decltype(&cudaFreeHost)> mapped_host{nullptr, cudaFreeHost};
+            void* mapped_device{nullptr};
+            size_t mapped_capacity{0};
+            size_t mapped_bytes{0};
+
+            [[nodiscard]] void* tryMapOutput(const size_t bytes)
+            {
+                if (bytes > mapped_capacity)
+                {
+                    void* host = nullptr;
+                    const auto alloc_status = cudaHostAlloc(&host, bytes, cudaHostAllocMapped);
+                    decltype(mapped_host) owner(
+                        alloc_status == cudaSuccess ? static_cast<std::byte*>(host) : nullptr,
+                        cudaFreeHost);
+                    void* device = nullptr;
+                    const auto status =
+                        owner ? cudaHostGetDevicePointer(&device, host, 0) : alloc_status;
+                    // No pinned memory left, no mapping support, or a refused pointer: return
+                    // nullptr so the caller uses the ordinary device buffer.
+                    if (status == cudaErrorMemoryAllocation || status == cudaErrorNotSupported ||
+                        (owner && status == cudaErrorInvalidValue))
+                    {
+                        // Clear the handled CUDA error before the ordinary device path runs.
+                        static_cast<void>(cudaGetLastError());
+                        return nullptr;
+                    }
+                    CCudaStream::Check(status, "map TensorRT output buffer");
+                    // TensorRT needs tensor addresses aligned to 256 bytes.
+                    if (device == nullptr || reinterpret_cast<std::uintptr_t>(device) % 256U != 0U)
+                    {
+                        return nullptr;
+                    }
+                    mapped_host = std::move(owner);
+                    mapped_device = device;
+                    mapped_capacity = bytes;
+                }
+                mapped_bytes = bytes;
+                return mapped_device;
+            }
         };
 
         [[nodiscard]] ptafdeploy::inference::STensorDescriptor
@@ -546,6 +591,7 @@ namespace ptafdeploy::inference::tensorrt
         }
 
         int device_id{};
+        bool can_map_large_outputs{false};
         CTensorRtLogger logger{};
         // Optional only so the destructor can release it while device_id is current.
         std::optional<CCudaStream> stream{};
@@ -633,6 +679,11 @@ namespace ptafdeploy::inference::tensorrt
             ReadBinaryFile(replacement_path, replacement_options.max_allocation_bytes);
         InitializeTensorRtPlugins();
         auto replacement_state = std::make_unique<STensorRtState>(replacement_options.device_id);
+        cudaDeviceProp properties{};
+        CCudaStream::Check(cudaGetDeviceProperties(&properties, replacement_options.device_id),
+                           "query TensorRT CUDA device properties");
+        replacement_state->can_map_large_outputs =
+            properties.integrated && properties.canMapHostMemory;
         replacement_state->stream.emplace(); // Bound to the device selected by device_scope.
 
         replacement_state->runtime.reset(nvinfer1::createInferRuntime(replacement_state->logger));
@@ -742,7 +793,7 @@ namespace ptafdeploy::inference::tensorrt
         const cudaStream_t stream = state_->stream->Get();
         // From here on a throw may leave copies queued on the persistent stream. The outputs
         // are declared first so the guard drains copies into them before they are released.
-        std::vector<ptafdeploy::inference::STensorBuffer> outputs;
+        std::vector<STensorBuffer> outputs(metadata_.outputs.size());
         const CFailedInferenceGuard failure_guard(*state_);
 
         const std::vector<const ptafdeploy::inference::STensorView*> ordered_inputs =
@@ -787,21 +838,20 @@ namespace ptafdeploy::inference::tensorrt
             }
         }
 
-        outputs.reserve(metadata_.outputs.size());
         for (size_t i = 0; i < metadata_.outputs.size(); ++i)
         {
             STensorBinding& binding = state_->output_bindings[i];
+            binding.mapped_bytes = 0;
             if (binding.output_allocator)
             {
                 binding.output_allocator->beginCall();
-                outputs.emplace_back();
                 continue;
             }
 
-            ptafdeploy::inference::STensorDescriptor descriptor = metadata_.outputs[i];
+            auto& descriptor = outputs[i].descriptor;
+            descriptor = metadata_.outputs[i];
             descriptor.shape =
                 ConvertDims(state_->context->getTensorShape(descriptor.name.c_str()));
-            descriptor.location = ptafdeploy::inference::EMemoryLocation::host;
             if (ptafdeploy::inference::HasDynamicShape(descriptor.shape))
             {
                 if (binding.host_location)
@@ -817,24 +867,35 @@ namespace ptafdeploy::inference::tensorrt
                                              descriptor.name);
                 }
                 binding.output_allocator = std::move(allocator);
-                outputs.emplace_back();
                 continue;
             }
 
-            outputs.push_back(ptafdeploy::inference::MakeOwnedTensorBuffer(
-                descriptor, options_.max_allocation_bytes));
-            void* tensor_address = outputs.back().data();
-            if (!binding.host_location)
+            const size_t bytes = ComputeByteCount(descriptor);
+            CheckAllocationRequest(bytes, options_.max_allocation_bytes, "owned tensor buffer");
+            const bool can_map = state_->can_map_large_outputs && !binding.host_location &&
+                                 bytes >= kMappedOutputMinBytes;
+            void* tensor_address = can_map ? binding.tryMapOutput(bytes) : nullptr;
+            // Leave storage empty so the download loop skips mapped outputs.
+            if (tensor_address == nullptr)
             {
-                binding.device_buffer.EnsureCapacity(outputs.back().bytes(),
-                                                     options_.max_allocation_bytes);
-                tensor_address = binding.device_buffer.Data();
+                outputs[i].storage.resize(bytes);
+                if (!binding.host_location)
+                {
+                    binding.device_buffer.EnsureCapacity(bytes, options_.max_allocation_bytes);
+                }
+                tensor_address =
+                    binding.host_location ? outputs[i].data() : binding.device_buffer.Data();
             }
 
             if (!state_->context->setTensorAddress(descriptor.name.c_str(), tensor_address))
             {
                 throw std::runtime_error("TensorRT rejected output tensor address: " +
                                          descriptor.name);
+            }
+            if (binding.mapped_bytes != 0U &&
+                binding.device_buffer.CapacityBytes() >= kMappedOutputMinBytes)
+            {
+                binding.device_buffer = CDeviceBuffer{};
             }
         }
 
@@ -870,6 +931,14 @@ namespace ptafdeploy::inference::tensorrt
         }
 
         CCudaStream::Check(cudaStreamSynchronize(stream), "synchronize TensorRT stream");
+        for (size_t i = 0; i < outputs.size(); ++i)
+        {
+            if (const auto& binding = state_->output_bindings[i]; binding.mapped_bytes != 0U)
+            {
+                const auto* host = binding.mapped_host.get();
+                outputs[i].storage.assign(host, host + binding.mapped_bytes);
+            }
+        }
         return outputs;
 #else
         (void)inputs;
