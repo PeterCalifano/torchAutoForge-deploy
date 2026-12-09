@@ -1,5 +1,7 @@
 include_guard(GLOBAL)
 
+include(CheckCompilerFlag)
+
 function(handle_compiler_flags)
     cmake_parse_arguments(ARG "" "CXX_STANDARD" "" ${ARGN})
 
@@ -112,6 +114,18 @@ function(handle_compiler_flags)
     set(_relwithdebinfo_cxx_flags
         ${_relwithdebinfo_flags} ${_common_cxx_warnings} ${_safety_warnings}
         -Wnon-virtual-dtor)
+    # GCC 11 at -O2 leaves the image conversion loops scalar without this flag.
+    if(CMAKE_C_COMPILER_LOADED)
+        check_compiler_flag(C "-ftree-vectorize" PTAFDEPLOY_C_HAS_TREE_VECTORIZE)
+        if(PTAFDEPLOY_C_HAS_TREE_VECTORIZE)
+            list(APPEND _relwithdebinfo_c_flags -ftree-vectorize)
+        endif()
+    endif()
+    check_compiler_flag(CXX "-ftree-vectorize" PTAFDEPLOY_CXX_HAS_TREE_VECTORIZE)
+    if(PTAFDEPLOY_CXX_HAS_TREE_VECTORIZE)
+        list(APPEND _relwithdebinfo_cxx_flags -ftree-vectorize)
+    endif()
+
     set(_minsizerel_c_flags ${_minsizerel_flags} ${_common_c_warnings})
     set(_minsizerel_cxx_flags ${_minsizerel_flags} ${_common_cxx_warnings})
     set(_noptim_c_flags

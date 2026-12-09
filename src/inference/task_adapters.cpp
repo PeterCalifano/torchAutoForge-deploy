@@ -296,13 +296,15 @@ namespace ptafdeploy::inference
             // Give the compiler a constant channel stride for grayscale and RGB.
             if (channels == 1U)
             {
-                detail::WriteNchwFloatValuesFromHwcAccessor(height, width, 1U, scale, false,
-                                                            value_at, nchw_values);
+                detail::WriteNchwFloatValuesFromHwcAccessor(height, width,
+                                                            std::integral_constant<size_t, 1U>{},
+                                                            scale, false, value_at, nchw_values);
             }
             else if (channels == 3U)
             {
-                detail::WriteNchwFloatValuesFromHwcAccessor(height, width, 3U, scale, swap_rb,
-                                                            value_at, nchw_values);
+                detail::WriteNchwFloatValuesFromHwcAccessor(height, width,
+                                                            std::integral_constant<size_t, 3U>{},
+                                                            scale, swap_rb, value_at, nchw_values);
             }
             else
             {

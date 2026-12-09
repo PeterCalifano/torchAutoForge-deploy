@@ -115,6 +115,8 @@ namespace ptafdeploy::inference
         /**
          * @brief Write HWC samples from a non-owning accessor into caller-owned NCHW storage.
          * @tparam TValueAt Callable accepting a flat HWC index and returning a float-like value.
+         * @tparam TChannels `size_t`, or `std::integral_constant<size_t, C>` to compile a
+         *         specialization with a constant channel stride, which the vectorizer needs.
          * @param height Image height.
          * @param width Image width.
          * @param channels Channel count.
@@ -126,11 +128,12 @@ namespace ptafdeploy::inference
          *         invalid.
          * @throws std::overflow_error If the image cardinality overflows `size_t`.
          */
-        template <typename TValueAt>
+        template <typename TValueAt, typename TChannels>
             requires std::invocable<TValueAt, size_t> &&
-                     std::convertible_to<std::invoke_result_t<TValueAt, size_t>, float>
+                     std::convertible_to<std::invoke_result_t<TValueAt, size_t>, float> &&
+                     std::convertible_to<TChannels, size_t>
         void WriteNchwFloatValuesFromHwcAccessor(const size_t height, const size_t width,
-                                                 const size_t channels, const float scale,
+                                                 const TChannels channels, const float scale,
                                                  const bool swap_rb, TValueAt&& value_at,
                                                  const std::span<float> nchw_values)
         {
