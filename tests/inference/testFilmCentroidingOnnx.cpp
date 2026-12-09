@@ -163,9 +163,9 @@ namespace
         const infer::CTensorTuple outputs = model.InferTensors(inputs);
 
         const infer::SFloatTensor prediction =
-            infer::MakeFloatTensor(*outputs.getByName("prediction"));
+            infer::MakeFloatTensor(*(outputs.getByName("prediction")));
         const infer::SFloatTensor centre_of_brightness =
-            infer::MakeFloatTensor(*outputs.getByName("centre_of_brightness"));
+            infer::MakeFloatTensor(*(outputs.getByName("centre_of_brightness")));
 
         REQUIRE(prediction.shape == std::vector<int64_t>{1, 2});
         REQUIRE(centre_of_brightness.shape == std::vector<int64_t>{1, 2});

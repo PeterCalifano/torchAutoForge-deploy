@@ -137,13 +137,13 @@ namespace
         auto runtime = infer::ReadPtafModelRuntimeConfig(arguments.manifest_path.string());
         if (arguments.device_id.has_value())
         {
-            runtime.SetDeviceId(*arguments.device_id);
+            runtime.SetDeviceId(*(arguments.device_id));
         }
 
         if (arguments.execution_target.has_value())
         {
             runtime.ClearExecutionTargetPriority();
-            runtime.AddExecutionTarget(*arguments.execution_target);
+            runtime.AddExecutionTarget(*(arguments.execution_target));
             runtime.SetAllowFallback(false);
         }
 

@@ -229,7 +229,7 @@ int main(int argc, char** argv)
                     {"unmatched_predictions", MakeStringArrayJson(errors.unmatched_predictions)},
                     {"unmatched_references", MakeStringArrayJson(errors.unmatched_references)},
                     {"euclidean",
-                     errors.euclidean ? MakeStatisticsJson(*errors.euclidean) : SJsonValue{}},
+                     errors.euclidean ? MakeStatisticsJson(*(errors.euclidean)) : SJsonValue{}},
                     {"bias_x", errors.matched ? SJsonValue{errors.bias_x} : SJsonValue{}},
                     {"bias_y", errors.matched ? SJsonValue{errors.bias_y} : SJsonValue{}},
                     {"rmse", errors.matched ? SJsonValue{errors.rmse} : SJsonValue{}}};

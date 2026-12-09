@@ -98,9 +98,9 @@ TEST_CASE("feature_matching_onnx_runs_mixed_dtype_tuples", "[inference][feature_
 
         REQUIRE(outputs.names() ==
                 std::vector<std::string>{"scores", "matches0", "matching_scores0"});
-        const infer::STensorBuffer& scores = *outputs.getByName("scores");
-        const infer::STensorBuffer& matches = *outputs.getByName("matches0");
-        const infer::STensorBuffer& matching_scores = *outputs.getByName("matching_scores0");
+        const infer::STensorBuffer& scores = *(outputs.getByName("scores"));
+        const infer::STensorBuffer& matches = *(outputs.getByName("matches0"));
+        const infer::STensorBuffer& matching_scores = *(outputs.getByName("matching_scores0"));
         REQUIRE(scores.descriptor.shape == std::vector<int64_t>{1, 3, 2});
         REQUIRE(ReadFloat32(scores) == std::vector<float>{2.0F, 0.0F, 2.0F, 8.0F, 2.5F, 0.0F});
         REQUIRE(matches.descriptor.dtype == infer::ETensorElementType::int64);
@@ -123,9 +123,10 @@ TEST_CASE("feature_matching_onnx_runs_mixed_dtype_tuples", "[inference][feature_
         const infer::CTensorTuple outputs = model.InferTensors(MakeInputTuple(inputs));
 
         REQUIRE(outputs.getByName("scores")->descriptor.shape == std::vector<int64_t>{1, 1, 3});
-        REQUIRE(ReadFloat32(*outputs.getByName("scores")) == std::vector<float>{4.0F, 12.0F, 0.0F});
-        REQUIRE(ReadInt64(*outputs.getByName("matches0")) == std::vector<int64_t>{1});
-        REQUIRE(ReadFloat32(*outputs.getByName("matching_scores0")) == std::vector<float>{12.0F});
+        REQUIRE(ReadFloat32(*(outputs.getByName("scores"))) ==
+                std::vector<float>{4.0F, 12.0F, 0.0F});
+        REQUIRE(ReadInt64(*(outputs.getByName("matches0"))) == std::vector<int64_t>{1});
+        REQUIRE(ReadFloat32(*(outputs.getByName("matching_scores0"))) == std::vector<float>{12.0F});
     }
 
     SECTION("No keypoints in the first image give empty outputs that keep shape and dtype")
@@ -137,9 +138,9 @@ TEST_CASE("feature_matching_onnx_runs_mixed_dtype_tuples", "[inference][feature_
             {"scores0", {1, 0}, {}},         {"scores1", {1, 2}, {1.0F, 4.0F}}};
         const infer::CTensorTuple outputs = model.InferTensors(MakeInputTuple(inputs));
 
-        const infer::STensorBuffer& scores = *outputs.getByName("scores");
-        const infer::STensorBuffer& matches = *outputs.getByName("matches0");
-        const infer::STensorBuffer& matching_scores = *outputs.getByName("matching_scores0");
+        const infer::STensorBuffer& scores = *(outputs.getByName("scores"));
+        const infer::STensorBuffer& matches = *(outputs.getByName("matches0"));
+        const infer::STensorBuffer& matching_scores = *(outputs.getByName("matching_scores0"));
         REQUIRE(scores.descriptor.shape == std::vector<int64_t>{1, 0, 2});
         REQUIRE(matches.descriptor.dtype == infer::ETensorElementType::int64);
         REQUIRE(matches.descriptor.shape == std::vector<int64_t>{1, 0});

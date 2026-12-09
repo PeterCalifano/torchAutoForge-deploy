@@ -189,7 +189,7 @@ namespace ptafdeploy::utils::inference_output
         const auto source = fs::weakly_canonical(fs::absolute(input));
         const auto destination = fs::weakly_canonical(fs::absolute(output));
         auto relative = source.lexically_relative(destination);
-        if (relative.empty() || *relative.begin() != "..")
+        if (relative.empty() || *(relative.begin()) != "..")
             throw std::invalid_argument("Output must not equal or contain the input location");
         if (fs::exists(destination) &&
             (!fs::is_directory(destination) || !fs::is_empty(destination)))

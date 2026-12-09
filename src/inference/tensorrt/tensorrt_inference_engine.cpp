@@ -700,14 +700,14 @@ namespace ptafdeploy::inference::tensorrt
             throw std::runtime_error("Failed to deserialize TensorRT engine" + detail);
         }
 
-        CheckContextAllocation(*replacement_state->engine,
+        CheckContextAllocation(*(replacement_state->engine),
                                replacement_options.max_allocation_bytes);
         replacement_state->context.reset(replacement_state->engine->createExecutionContext());
         if (replacement_state->context == nullptr)
         {
             throw std::runtime_error("Failed to create TensorRT execution context.");
         }
-        ApplyTensorRtRuntimeOptions(replacement_options, *replacement_state->engine,
+        ApplyTensorRtRuntimeOptions(replacement_options, *(replacement_state->engine),
                                     *replacement_state->context, replacement_state->stream->Get());
 
         const auto& engine = *(replacement_state->engine);
