@@ -145,6 +145,24 @@ discovery. Top-level callers may still use `PROJECT_METADATA_ONLY`,
 `ENABLE_CUDA`, and `ENABLE_TENSORRT` as compatibility aliases, but new build
 automation and nested consumers must use the project-qualified options.
 
+## Format And Lint
+
+`.clang-format` and `.clang-tidy` at the repository root configure clang-format
+and clang-tidy for the C++ and CUDA code. Every line a change adds or modifies
+must pass both; do not reformat or fix untouched lines in the same change.
+
+```bash
+clang-format --dry-run --Werror <files>      # whole new files
+git diff -U0 | clang-format-diff-14 -p1      # changed lines of modified files
+clang-tidy -p <build dir> <files>            # uses <build dir>/compile_commands.json
+```
+
+The root `CMakeLists.txt` writes `compile_commands.json` by default. clang-tidy
+is run by hand on changed files; the build does not run it. On the Jetson,
+clang-tidy 14 rejects `-march=native` and picks GCC 13, which has no C++ headers
+there: configure the build directory with `-DCPU_ENABLE_NATIVE_TUNING=OFF` and
+pass `--extra-arg-before=-isystem<dir>` for each libstdc++ directory of GCC 11.
+
 ## Language And Programming Standards
 
 ### Language-agnostic engineering

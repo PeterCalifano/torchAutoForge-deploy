@@ -1,0 +1,14 @@
+# C++ and CUDA formatting. Check changed lines with clang-format-diff (see AGENTS.md).
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 100
+BreakBeforeBraces: Allman
+NamespaceIndentation: All
+PointerAlignment: Left
+# Keep the include order as written.
+SortIncludes: false
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: Empty
+ReflowComments: false

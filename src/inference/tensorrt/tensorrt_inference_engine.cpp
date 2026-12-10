@@ -15,7 +15,6 @@
 #include <iostream>
 #include <limits>
 #include <optional>
-#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -757,13 +756,15 @@ namespace ptafdeploy::inference::tensorrt
             if (io_mode == nvinfer1::TensorIOMode::kINPUT)
             {
                 replacement_metadata.inputs.push_back(ExtractTensorDescriptor(engine, tensor_name));
-                replacement_state->input_bindings.emplace_back(requires_host_address);
+                replacement_state->input_bindings.emplace_back(
+                    STensorBinding{requires_host_address});
             }
             else if (io_mode == nvinfer1::TensorIOMode::kOUTPUT)
             {
                 replacement_metadata.outputs.push_back(
                     ExtractTensorDescriptor(engine, tensor_name));
-                replacement_state->output_bindings.emplace_back(requires_host_address);
+                replacement_state->output_bindings.emplace_back(
+                    STensorBinding{requires_host_address});
             }
         }
 
@@ -786,8 +787,8 @@ namespace ptafdeploy::inference::tensorrt
                 throw std::invalid_argument("TensorRT engine has no input for the fixed shape: " +
                                             entry);
             }
-            if (std::ranges::count(replacement_options.tensorrt_input_shapes | std::views::keys,
-                                   name) > 1)
+            if (std::ranges::count(replacement_options.tensorrt_input_shapes, name,
+                                   &std::pair<std::string, std::vector<int64_t>>::first) > 1)
             {
                 throw std::invalid_argument("TensorRT fixed input shape is given twice: " + entry);
             }

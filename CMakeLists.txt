@@ -310,6 +310,10 @@ set(CUDA_PTX_NVCC_FLAGS "" CACHE STRING
 set(EXTRA_C_FLAGS "" CACHE STRING "Extra C compiler flags appended to project-managed flags")
 set(EXTRA_CXX_FLAGS "" CACHE STRING "Extra C++ compiler flags appended to project-managed flags")
 set(PYTHON_EXECUTABLE "python3") # Specify the Python executable to use
+# clang-tidy and editors read compile_commands.json from the build directory.
+if(BUILD_AS_MAIN_PROJECT)
+  set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Write compile_commands.json")
+endif()
 
 include(cmake/HandleCompilerFlags.cmake)
 handle_compiler_flags(CXX_STANDARD 20)
