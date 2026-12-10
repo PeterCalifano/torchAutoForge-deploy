@@ -227,6 +227,21 @@ namespace ptafdeploy::inference
                                         document["ort_tensorrt_engine_cache_path"].GetString())
                         .string());
             }
+            if (document.HasMember("tensorrt_input_shapes"))
+            {
+                for (const auto& input : document["tensorrt_input_shapes"].GetObject())
+                {
+                    std::vector<int64_t> shape;
+                    for (const auto& extent : input.value.GetArray())
+                    {
+                        shape.push_back(extent.GetInt64());
+                    }
+                    // The decoded length keeps a name with an embedded NUL from matching a prefix.
+                    runtime.tensorrt_input_shapes.emplace_back(
+                        std::string(input.name.GetString(), input.name.GetStringLength()),
+                        std::move(shape));
+                }
+            }
             if (document.HasMember("execution_target_priority"))
             {
                 for (const auto& target : document["execution_target_priority"].GetArray())
@@ -367,6 +382,19 @@ namespace ptafdeploy::inference
                         runtime.ort_tensorrt_engine_cache_path);
         writer.Key("ort_cuda_disable_tf32");
         writer.Bool(runtime.ort_cuda_disable_tf32);
+        writer.Key("tensorrt_input_shapes");
+        writer.StartObject();
+        for (const auto& [name, shape] : runtime.tensorrt_input_shapes)
+        {
+            writer.Key(name.data(), static_cast<rapidjson::SizeType>(name.size()));
+            writer.StartArray();
+            for (const int64_t extent : shape)
+            {
+                writer.Int64(extent);
+            }
+            writer.EndArray();
+        }
+        writer.EndObject();
         writer.EndObject();
 
         WriteJsonTensorDescriptors(writer, "inputs", contract.inputs);

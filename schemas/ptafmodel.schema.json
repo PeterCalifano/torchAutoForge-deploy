@@ -112,6 +112,18 @@
     "ort_cuda_disable_tf32": {
       "type": "boolean",
       "description": "Disable TF32 in the ONNX Runtime CUDA provider."
+    },
+    "tensorrt_input_shapes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      },
+      "description": "Input shapes by tensor name that standalone TensorRT fixes at load."
     }
   }
 }

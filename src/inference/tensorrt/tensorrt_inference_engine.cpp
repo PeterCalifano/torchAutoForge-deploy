@@ -15,6 +15,7 @@
 #include <iostream>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -337,6 +338,28 @@ namespace ptafdeploy::inference::tensorrt
                 dims.d[i] = static_cast<int32_t>(shape[i]);
             }
             return dims;
+        }
+
+        // TensorRT 10.3 setInputShape() accepts a shape outside the selected profile when another
+        // profile admits it. The caller has set the shape, so its rank is the input's rank.
+        [[nodiscard]] bool IsWithinProfile(const nvinfer1::ICudaEngine& engine,
+                                           const std::string& tensor_name,
+                                           const int32_t profile_index,
+                                           const std::vector<int64_t>& shape)
+        {
+            const char* name = tensor_name.c_str();
+            const auto minimum =
+                engine.getProfileShape(name, profile_index, nvinfer1::OptProfileSelector::kMIN);
+            const auto maximum =
+                engine.getProfileShape(name, profile_index, nvinfer1::OptProfileSelector::kMAX);
+            for (size_t i = 0; i < shape.size(); ++i)
+            {
+                if (shape[i] < minimum.d[i] || shape[i] > maximum.d[i])
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         [[nodiscard]] bool RequiresHostAddress(const nvinfer1::ICudaEngine& engine,
@@ -748,6 +771,50 @@ namespace ptafdeploy::inference::tensorrt
         {
             throw std::runtime_error(
                 "TensorRT engine must expose at least one input and one output tensor.");
+        }
+
+        // A fixed shape replaces the engine's wildcards, so Infer() refuses any other shape.
+        auto& context = *(replacement_state->context);
+        std::string fixed_shapes;
+        for (const auto& [name, shape] : replacement_options.tensorrt_input_shapes)
+        {
+            const std::string entry = name + " " + FormatShape(shape);
+            const auto input =
+                std::ranges::find(replacement_metadata.inputs, name, &STensorDescriptor::name);
+            if (input == replacement_metadata.inputs.end())
+            {
+                throw std::invalid_argument("TensorRT engine has no input for the fixed shape: " +
+                                            entry);
+            }
+            if (std::ranges::count(replacement_options.tensorrt_input_shapes | std::views::keys,
+                                   name) > 1)
+            {
+                throw std::invalid_argument("TensorRT fixed input shape is given twice: " + entry);
+            }
+            if (!context.setInputShape(name.c_str(), MakeTensorRtDims(shape, name)) ||
+                (HasDynamicShape(input->shape) &&
+                 !IsWithinProfile(engine, name, profile_index, shape)))
+            {
+                throw std::invalid_argument("TensorRT rejected the fixed input shape for "
+                                            "optimization profile " +
+                                            std::to_string(profile_index) + ": " + entry);
+            }
+            input->shape = shape;
+            fixed_shapes += (fixed_shapes.empty() ? "" : ", ") + entry;
+        }
+        // Shapes that each fit the profile can still be incompatible with one another.
+        const bool inputs_fixed = std::ranges::none_of(
+            replacement_metadata.inputs,
+            [&](const STensorDescriptor& input)
+            {
+                return engine.isShapeInferenceIO(input.name.c_str()) ||
+                       HasDynamicShape(ConvertDims(context.getTensorShape(input.name.c_str())));
+            });
+        if (inputs_fixed && !fixed_shapes.empty() && context.inferShapes(0, nullptr) < 0)
+        {
+            throw std::invalid_argument("TensorRT rejected the fixed input shapes for optimization "
+                                        "profile " +
+                                        std::to_string(profile_index) + ": " + fixed_shapes);
         }
 
         replacement_metadata.backend_detail =

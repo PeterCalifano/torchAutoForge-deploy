@@ -175,6 +175,11 @@ class SRuntimeConfig
     void UseTensorRtWithCudaFallback();
 };
 
+// Input shapes that standalone TensorRT fixes at load; other backends ignore them.
+void AddTensorRtInputShape(ptafdeploy::inference::SRuntimeConfig& runtime,
+                           string name,
+                           const ptafdeploy::inference::Vector& shape);
+
 // Read manifest settings without constructing an inference session.
 ptafdeploy::inference::SRuntimeConfig ReadPtafModelRuntimeConfig(string config_path);
 

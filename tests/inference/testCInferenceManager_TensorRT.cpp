@@ -242,3 +242,30 @@ TEST_CASE("TensorRT runs an input that fits only optimization profile 1", "[infe
     RequireSum(backend, std::vector<float>(12, 3.0F), std::vector<float>(12, 5.0F),
                std::vector<float>(12, 8.0F));
 }
+
+TEST_CASE("TensorRT fixes input shapes at load and refuses other shapes", "[inference][tensorrt]")
+{
+    auto options = MakeOptions(0);
+    options.tensorrt_input_shapes = {{"left", {4}}, {"right", {4}}};
+    CBackend backend(FixturePath("dense_sum.engine"), options);
+    RequireSum(backend, kLeft, kRight, kSum);
+
+    REQUIRE_THROWS_WITH(RequireSum(backend, std::span(kLeft).first<2>(),
+                                   std::span(kRight).first<2>(), {11.0F, 22.0F}),
+                        "Input shape mismatch for tensor: left; expected [4], given [2]");
+    RequireSum(backend, kLeft, kRight, kSum);
+
+    // Profile 0 admits at most 8 elements.
+    options.tensorrt_input_shapes = {{"left", {12}}};
+    REQUIRE_THROWS_WITH(
+        backend.LoadModel(FixturePath("dense_sum.engine"), options),
+        "TensorRT rejected the fixed input shape for optimization profile 0: left [12]");
+    RequireSum(backend, kLeft, kRight, kSum);
+
+    // Each shape fits profile 0, but the sum cannot add 2 and 4 elements.
+    options.tensorrt_input_shapes = {{"left", {2}}, {"right", {4}}};
+    REQUIRE_THROWS_WITH(
+        backend.LoadModel(FixturePath("dense_sum.engine"), options),
+        "TensorRT rejected the fixed input shapes for optimization profile 0: left [2], right [4]");
+    RequireSum(backend, kLeft, kRight, kSum);
+}

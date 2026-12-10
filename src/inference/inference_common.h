@@ -238,6 +238,8 @@ namespace ptafdeploy::inference
         std::string ort_tensorrt_engine_cache_path{};
         /** @brief Disable TF32 in ORT CUDA. False keeps the provider default. */
         bool ort_cuda_disable_tf32{false};
+        /** @brief Input shapes by tensor name that standalone TensorRT fixes at load. */
+        std::vector<std::pair<std::string, std::vector<int64_t>>> tensorrt_input_shapes{};
     };
 
     /**
@@ -264,6 +266,8 @@ namespace ptafdeploy::inference
         std::string ort_tensorrt_engine_cache_path{};
         /** @copydoc SInferenceOptions::ort_cuda_disable_tf32 */
         bool ort_cuda_disable_tf32{false};
+        /** @copydoc SInferenceOptions::tensorrt_input_shapes */
+        std::vector<std::pair<std::string, std::vector<int64_t>>> tensorrt_input_shapes{};
 
         [[nodiscard]] EInferenceBackend GetBackend() const noexcept
         {
@@ -630,6 +634,9 @@ namespace ptafdeploy::inference
         return false;
     }
 
+    /** @brief Format a shape for messages, for example "[1,3,-1]". */
+    [[nodiscard]] std::string FormatShape(const std::vector<int64_t>& shape);
+
     /**
      * @brief Match runtime shape against metadata shape.
      *
@@ -772,7 +779,10 @@ namespace ptafdeploy::inference
 
         if (!IsShapeCompatible(expected_descriptor.shape, input_view.descriptor.shape))
         {
-            throw std::invalid_argument("Input shape mismatch for tensor: " + expected_descriptor.name);
+            throw std::invalid_argument(
+                "Input shape mismatch for tensor: " + expected_descriptor.name + "; expected " +
+                FormatShape(expected_descriptor.shape) + ", given " +
+                FormatShape(input_view.descriptor.shape));
         }
 
         const size_t expected_bytes = ComputeByteCount(input_view.descriptor);

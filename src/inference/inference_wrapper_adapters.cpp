@@ -132,6 +132,12 @@ namespace ptafdeploy::inference
             manager->InferSingleFloatInput(MakeFloatValues(values), ConvertShapeVector(shape)));
     }
 
+    void AddTensorRtInputShape(SRuntimeConfig& runtime, const std::string& name,
+                               const Eigen::VectorXd& shape)
+    {
+        runtime.tensorrt_input_shapes.emplace_back(name, ConvertShapeVector(shape));
+    }
+
     Eigen::VectorXd GetModelInputShapeVector(CModelFacade* model, const size_t index)
     {
         if (model == nullptr)

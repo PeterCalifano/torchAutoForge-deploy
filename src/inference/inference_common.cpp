@@ -18,21 +18,6 @@ namespace ptafdeploy::inference
             return name.empty() ? std::string{"<unnamed>"} : "'" + name + "'";
         }
 
-        [[nodiscard]] std::string FormatShape(const std::vector<int64_t> &shape)
-        {
-            std::string text = "[";
-            for (size_t i = 0U; i < shape.size(); ++i)
-            {
-                if (i > 0U)
-                {
-                    text += ',';
-                }
-                text += std::to_string(shape[i]);
-            }
-
-            return text + "]";
-        }
-
         [[nodiscard]] std::vector<std::shared_ptr<STensorBuffer>>::const_iterator
         FindTensorByName(const std::vector<std::shared_ptr<STensorBuffer>> &tensors,
                          const std::string &name)
@@ -42,6 +27,21 @@ namespace ptafdeploy::inference
                                 { return tensor->descriptor.name == name; });
         }
     } // namespace
+
+    std::string FormatShape(const std::vector<int64_t>& shape)
+    {
+        std::string text = "[";
+        for (size_t i = 0U; i < shape.size(); ++i)
+        {
+            if (i > 0U)
+            {
+                text += ',';
+            }
+            text += std::to_string(shape[i]);
+        }
+
+        return text + "]";
+    }
 
     namespace detail
     {

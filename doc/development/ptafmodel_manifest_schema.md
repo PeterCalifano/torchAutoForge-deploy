@@ -31,6 +31,12 @@ Use a separate cache for each model, GPU and runtime version combination.
 `ort_cuda_disable_tf32: true` turns off TF32 for the ONNX Runtime CUDA provider.
 Full float32 precision can increase execution time on GPUs that support TF32.
 
+`tensorrt_input_shapes` maps input tensor names to shapes, for example
+`{"image": [1, 1, 1024, 1024]}`. The standalone TensorRT backend sets these
+shapes when it loads the engine and refuses a call whose input has another
+shape. The load fails when a name is not an engine input or a shape is outside
+the selected optimization profile. Other backends ignore the setting.
+
 Booleans must be JSON booleans. Execution-target priorities are nonempty arrays
 of distinct `cpu`, `cuda`, or `tensorrt` strings. Numeric runtime settings are
 non-negative integers representable by the native runtime API. Backend/artifact

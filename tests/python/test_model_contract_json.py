@@ -33,6 +33,7 @@ def test_contract_json_decodes_to_the_values_set_on_the_contract() -> None:
     runtime.SetMaxAllocationBytes(2**64 - 1)
     runtime.SetOrtTensorRtEngineCachePath("/cache/a")
     runtime.SetOrtCudaDisableTf32(True)
+    ptaf.AddTensorRtInputShape(runtime, "image", [2, 1, 3, 4])
 
     image = ptaf.STensorDescriptor()
     image.name = "image"
@@ -77,6 +78,7 @@ def test_contract_json_decodes_to_the_values_set_on_the_contract() -> None:
             "max_allocation_bytes": 2**64 - 1,
             "ort_tensorrt_engine_cache_path": "/cache/a",
             "ort_cuda_disable_tf32": True,
+            "tensorrt_input_shapes": {"image": [2, 1, 3, 4]},
         },
         "inputs": [{"name": "image", "dtype": "uint8", "shape": [-1, 1, 3, 4], "location": "host"}],
         "outputs": [{"name": "xy", "dtype": "bool", "shape": [1, 2], "location": "device_cuda"}],

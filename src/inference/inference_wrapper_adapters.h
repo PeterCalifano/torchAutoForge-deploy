@@ -62,6 +62,15 @@ namespace ptafdeploy::inference
     [[nodiscard]] std::vector<float> MakeFloatValues(const Eigen::VectorXd& values);
 
     /**
+     * @brief Append an input shape that standalone TensorRT fixes at load.
+     * @param runtime Runtime configuration to extend.
+     * @param name Engine input tensor name.
+     * @param shape Concrete non-negative input shape.
+     */
+    void AddTensorRtInputShape(SRuntimeConfig& runtime, const std::string& name,
+                               const Eigen::VectorXd& shape);
+
+    /**
      * @brief Return an inference-manager input shape in wrapper-safe form.
      * @param manager Non-owning loaded manager pointer.
      * @param index Input index.
